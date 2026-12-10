@@ -120,7 +120,10 @@ func (n *handlerNodeControl) GetFirewallStatus(context.Context, *emptypb.Empty) 
 }
 
 func (n *handlerNodeControl) GetUpgradeStatus(context.Context, *emptypb.Empty) (*nodegrpc.NodeUpgradeStatus, error) {
-	return &nodegrpc.NodeUpgradeStatus{Supported: true, GostVersion: "3.0.0", DaemonVersion: "0.1.1-abcdef0"}, nil
+	return &nodegrpc.NodeUpgradeStatus{
+		Supported: true, GostVersion: "3.0.0", DaemonVersion: "0.1.1-abcdef0",
+		UpgradeHelperVersion: "0.1.0-abcdef2", SystemdVersion: "239",
+	}, nil
 }
 
 func (n *handlerNodeControl) StartUpgrade(_ context.Context, req *nodegrpc.NodeUpgradeRequest) (*nodegrpc.NodeUpgradeStatus, error) {
@@ -592,6 +595,9 @@ func TestNodeHTTPUpgradeLifecycle(t *testing.T) {
 		view.LatestGostVersion != "" || view.GostVersion != "3.0.0" || !view.DaemonUpdateAvailable {
 		t.Fatalf("upgrade view: %+v", view)
 	}
+	if view.DaemonVersion != "0.1.1-abcdef0" || view.UpgradeHelperVersion != "0.1.0-abcdef2" || view.SystemdVersion != "239" {
+		t.Fatalf("reported versions: %+v", view)
+	}
 	f.request(t, "POST", path+"/unknown", "", 400)
 	state := handlerData[nodegrpc.NodeUpgradeStatus](t, f.request(t, "POST", path+"/daemon", "", 200))
 	control.mu.Lock()
@@ -613,5 +619,37 @@ func TestNodeHTTPUpgradeLifecycle(t *testing.T) {
 	if state.GetState() != "queued" || state.GetTargetVersion() != "v3.1.0" ||
 		started.GetVersion() != "v3.1.0" || started.GetComponent() != "gost" || lookupCount != 3 {
 		t.Fatalf("manual Gost upgrade: state %+v, RPC %+v, lookups %d", &state, started, lookupCount)
+	}
+}
+
+func TestNodeHTTPAutomaticUpgradeFailure(t *testing.T) {
+	version := buildinfo.Version
+	buildinfo.Version = "0.1.2-abcdef1"
+	t.Cleanup(func() { buildinfo.Version = version })
+	f := newHandlerHTTPFixture(t)
+	f.registerNodes()
+	const reason = "systemd-run: unrecognized option"
+	nodes := []model.GostNode{
+		{Name: "current", DaemonAutoUpgradeTarget: buildinfo.Version, DaemonAutoUpgradeError: reason},
+		{Name: "previous", DaemonAutoUpgradeTarget: "0.1.1-abcdef0", DaemonAutoUpgradeError: reason},
+		{Name: "pending", DaemonAutoUpgradeTarget: buildinfo.Version},
+	}
+	if err := f.db.Create(&nodes).Error; err != nil {
+		t.Fatal(err)
+	}
+	page := handlerData[handlerPage[nodeTrafficResponse]](t, f.request(t, "GET", "/nodes", "", 200))
+	if len(page.List) != len(nodes) {
+		t.Fatalf("unexpected node list: %+v", page)
+	}
+	for _, item := range page.List {
+		if item.AutoUpgradeFailed != (item.ID == nodes[0].ID) {
+			t.Fatalf("unexpected failure flag for node %s: %v", item.Name, item.AutoUpgradeFailed)
+		}
+	}
+	path := fmt.Sprintf("/nodes/%d", nodes[0].ID)
+	detail := handlerData[nodeTrafficResponse](t, f.request(t, "GET", path, "", 200))
+	view := handlerData[service.NodeUpgradeView](t, f.request(t, "GET", path+"/upgrade", "", 200))
+	if !detail.AutoUpgradeFailed || !view.AutoUpgradeFailed || view.AutoUpgradeError != reason {
+		t.Fatalf("read failure on disconnected node: detail=%v, upgrade=%+v", detail.AutoUpgradeFailed, view)
 	}
 }

@@ -291,6 +291,12 @@ func (r *NodeRepository) UpdateNodeVersions(id uint, gostVersion string, daemonU
 	return r.DB.Model(&model.GostNode{}).Where("id = ?", id).UpdateColumns(fields).Error
 }
 
+func (r *NodeRepository) ClearDaemonAutoUpgradeStatus(ctx context.Context, id uint, target string) error {
+	return r.DB.WithContext(ctx).Model(&model.GostNode{}).
+		Where("id = ? AND daemon_auto_upgrade_target = ?", id, target).
+		UpdateColumns(map[string]any{"daemon_auto_upgrade_target": "", "daemon_auto_upgrade_error": ""}).Error
+}
+
 // UpdateStats 累加节点流量
 func (r *NodeRepository) UpdateStats(id uint, inputBytes, outputBytes int64) error {
 	result := r.DB.Model(&model.GostNode{}).Where("id = ?", id).

@@ -3,6 +3,7 @@
     <div class="detail-identity">
       <div class="detail-meta">
         <span class="ops-status" :class="'is-' + (state?.tone || 'muted')">{{ state?.label || '未知' }}</span>
+        <span v-if="node.auto_upgrade_failed" class="ops-status is-danger">自动升级失败</span>
         <span class="detail-chip ops-mono">#{{ node.id }}</span>
         <NodeRegionFlag v-if="node.region" :region="node.region" />
         <el-tag v-for="tag in node.tags" :key="tag" size="small" type="info" effect="plain" :title="tag">{{ tag }}</el-tag>

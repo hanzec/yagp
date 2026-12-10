@@ -147,7 +147,7 @@ func (h *NodeHandler) GetByID(c *gin.Context) {
 		return
 	}
 	h.setNodeRegions(ctx, node)
-	response.Success(c, withCurrentTrafficUsage(*node, usage))
+	response.Success(c, h.nodeResponse(*node, usage))
 }
 
 // List 获取节点列表
@@ -173,7 +173,7 @@ func (h *NodeHandler) List(c *gin.Context) {
 	items := make([]nodeTrafficResponse, len(nodes))
 	regionTargets := make([]*model.GostNode, len(nodes))
 	for i, node := range nodes {
-		items[i] = withCurrentTrafficUsage(node, usage)
+		items[i] = h.nodeResponse(node, usage)
 		regionTargets[i] = &items[i].GostNode
 	}
 	h.setNodeRegions(ctx, regionTargets...)
@@ -259,11 +259,16 @@ func (h *NodeHandler) setNodeRegions(ctx context.Context, nodes ...*model.GostNo
 type nodeTrafficResponse struct {
 	model.GostNode
 	HealthStatus           string  `json:"health_status"`
+	AutoUpgradeFailed      bool    `json:"auto_upgrade_failed,omitempty"`
 	CurrentPeriodUsedBytes *uint64 `json:"traffic_current_period_used_bytes"`
 }
 
-func withCurrentTrafficUsage(node model.GostNode, usage map[uint]uint64) nodeTrafficResponse {
-	result := nodeTrafficResponse{GostNode: node, HealthStatus: node.HealthStatus()}
+func (h *NodeHandler) nodeResponse(node model.GostNode, usage map[uint]uint64) nodeTrafficResponse {
+	result := nodeTrafficResponse{
+		GostNode:          node,
+		HealthStatus:      node.HealthStatus(),
+		AutoUpgradeFailed: h.upgradeService.AutomaticUpgradeFailed(&node),
+	}
 	if bytes, ok := usage[node.ID]; ok {
 		result.CurrentPeriodUsedBytes = &bytes
 	}

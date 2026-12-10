@@ -67,6 +67,40 @@ func TestUpgradeStatusRPCReadsPersistedOperation(t *testing.T) {
 	}
 }
 
+func TestUpgradeStatusRPCReportsInstalledHelperAndRunningSystemd(t *testing.T) {
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "yagp-daemon")
+	systemctl := filepath.Join(dir, "systemctl")
+	const helperVersion = "0.1.200-e075502"
+	const systemdVersion = "219-78.el7_9.11"
+	for path, script := range map[string]string{
+		helper:    "[ \"$#\" -eq 1 ] && [ \"$1\" = --version ] || exit 2\nprintf '%s\\n' '" + helperVersion + "'\n",
+		systemctl: "[ \"$#\" -eq 2 ] && [ \"$1\" = show ] && [ \"$2\" = --property=Version ] || exit 2\nprintf '%s\\n' 'Version=" + systemdVersion + "'\n",
+	} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	control := controlServer{config: Config{NodeID: 42, ConfigFile: filepath.Join(dir, "node.yaml")}}
+	state, err := control.GetUpgradeStatus(t.Context(), &emptypb.Empty{})
+	if err != nil || state.GetDaemonVersion() != buildinfo.Version || state.GetUpgradeHelperVersion() != helperVersion ||
+		state.GetSystemdVersion() != systemdVersion {
+		t.Fatalf("status with version probes = %v, %v", state, err)
+	}
+	if err := os.Remove(helper); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(systemctl, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	state, err = control.GetUpgradeStatus(t.Context(), &emptypb.Empty{})
+	if err != nil || state.GetState() != "idle" || state.GetDaemonVersion() != buildinfo.Version ||
+		state.GetUpgradeHelperVersion() != "" || state.GetSystemdVersion() != "" {
+		t.Fatalf("status with unavailable version probes = %v, %v", state, err)
+	}
+}
+
 func TestUpgradeRejectsInvalidAndUnsupportedRequests(t *testing.T) {
 	ctx := t.Context()
 	cfg := Config{NodeID: 42, Username: controlTestUser, Password: controlTestPassword}

@@ -12,19 +12,26 @@
       <section class="upgrade-component" :aria-labelledby="'node-upgrade-' + component" :aria-busy="busy">
         <header class="upgrade-component-header">
           <h3 class="ops-subsection-title" :id="'node-upgrade-' + component">{{ componentNames[component] }}</h3>
-          <span v-if="component === 'daemon'" class="ops-status" :class="status.available && status.daemon_update_available ? 'is-warning' : 'is-muted'">
-            {{ availabilityLabel }}
+          <span v-if="component === 'daemon'" class="ops-status" :class="'is-' + availability.tone">
+            {{ availability.label }}
           </span>
         </header>
         <dl v-if="component === 'daemon'" class="upgrade-versions">
-          <div><dt>当前版本</dt><dd class="ops-mono">{{ status.daemon_version || '未上报' }}</dd></div>
+          <div><dt>守护程序版本</dt><dd class="ops-mono">{{ status.daemon_version || '未上报' }}</dd></div>
           <div><dt>面板版本</dt><dd class="ops-mono">{{ status.latest_daemon_version || '未知' }}</dd></div>
+          <div><dt>更新助手版本</dt><dd class="ops-mono">{{ status.upgrade_helper_version || '未上报' }}</dd></div>
+          <div><dt>systemd 版本</dt><dd class="ops-mono">{{ status.systemd_version || '未上报' }}</dd></div>
         </dl>
         <dl v-else class="upgrade-versions">
           <div><dt>当前版本</dt><dd class="ops-mono">{{ status.gost_version || node.gost_version || '未上报' }}</dd></div>
         </dl>
+        <p v-if="component === 'daemon' && status.auto_upgrade_failed && status.auto_upgrade_error && status.auto_upgrade_error !== status.error" class="upgrade-error" role="alert">
+          {{ status.auto_upgrade_error }}
+        </p>
         <div class="upgrade-controls">
-          <span v-if="component === 'daemon' && status.available" class="ops-muted">面板会自动升级守护程序</span>
+          <span v-if="component === 'daemon' && status.available" class="ops-muted">
+            {{ status.auto_upgrade_failed ? '已暂停自动重试' : '面板会自动升级守护程序' }}
+          </span>
           <el-button
             :aria-label="component === 'daemon' ? '手动升级 yagp-daemon' : undefined"
             :loading="submitting"
@@ -85,11 +92,12 @@ const canStartUpgrade = computed(() => !busy.value && !isUpgrading.value && !ref
 const jobStatus = computed(() => {
   if (isUpgrading.value || status.value?.component === props.component) return jobStates[status.value.state]
 })
-const availabilityLabel = computed(() => {
-  if (!status.value.available) return '暂不可升级'
-  if (status.value.daemon_update_available) return '有可用更新'
-  if (!status.value.daemon_version || !status.value.latest_daemon_version) return '版本待确认'
-  return '暂无更新'
+const availability = computed(() => {
+  if (status.value.auto_upgrade_failed) return { label: '自动升级失败', tone: 'danger' }
+  if (!status.value.available) return { label: '暂不可升级', tone: 'muted' }
+  if (status.value.daemon_update_available) return { label: '有可用更新', tone: 'warning' }
+  if (!status.value.daemon_version || !status.value.latest_daemon_version) return { label: '版本待确认', tone: 'muted' }
+  return { label: '暂无更新', tone: 'muted' }
 })
 
 const errorMessage = (error, fallback) => error.response?.data?.message || (!error.isAxiosError && error.message) || fallback

@@ -505,12 +505,43 @@ describe('node upgrades', () => {
     expect(view.get('[role="alert"]').text()).toBe('节点维护中')
     await click(view, '刷新版本状态')
     expect(view.text()).toContain('需要升级守护程序')
+    expect(view.findAll('.upgrade-versions dd').map(version => version.text())).toEqual(['未上报', '未知', '未上报', '未上报'])
     expect(view.find('[role="switch"]').exists()).toBe(false)
     expect(manual(view).element.disabled).toBe(true)
     await click(view, '刷新版本状态')
     expect(view.text()).toContain('版本待确认')
     await click(view, '刷新版本状态')
     expect(view.text()).toContain('暂无更新')
+  })
+
+  it('keeps an automatic upgrade failure visible during a manual retry', async () => {
+    const failed = { ...available, auto_upgrade_failed: true, auto_upgrade_error: '无法启动节点升级任务' }
+    const retry = { component: 'daemon', target_version: '1.1', state: 'queued' }
+    api.getNodeUpgradeStatus.mockResolvedValueOnce(response(failed))
+      .mockResolvedValueOnce(response({ ...failed, ...retry }))
+      .mockResolvedValueOnce(response({
+        ...available, ...retry, state: 'succeeded', daemon_version: '1.1', daemon_update_available: false
+      }))
+    api.upgradeNodeComponent.mockResolvedValueOnce(response(retry))
+
+    const view = openDaemonPanel()
+    await flushPromises()
+    expect(view.get('.upgrade-component-header .is-danger').text()).toBe('自动升级失败')
+    expect(view.get('[role="alert"]').text()).toBe('无法启动节点升级任务')
+    expect(view.text()).toContain('已暂停自动重试')
+    expect(manual(view).element.disabled).toBe(false)
+
+    await manual(view).trigger('click')
+    await flushPromises()
+    expect(api.upgradeNodeComponent).toHaveBeenCalledExactlyOnceWith(node.id, 'daemon')
+    await click(view, '刷新版本状态')
+    expect(view.get('.upgrade-component-header .is-danger').text()).toBe('自动升级失败')
+    expect(view.get('.upgrade-job').text()).toContain('等待执行')
+
+    await click(view, '刷新版本状态')
+    expect(view.get('.upgrade-component-header .is-muted').text()).toBe('暂无更新')
+    expect(view.find('[role="alert"]').exists()).toBe(false)
+    expect(view.get('.upgrade-job').text()).toContain('升级成功')
   })
 
   it('preserves an upgrade job during restarts, pauses polling and can resume it manually', async () => {
@@ -521,7 +552,7 @@ describe('node upgrades', () => {
     expect(view.get('.upgrade-component-header .is-warning').text()).toBe('有可用更新')
     expect(view.text()).toContain('面板会自动升级守护程序')
     expect(view.find('[role="switch"]').exists()).toBe(false)
-    expect(view.findAll('.upgrade-versions dd').map(version => version.text())).toEqual(['1.0', '1.1'])
+    expect(view.findAll('.upgrade-versions dd').map(version => version.text())).toEqual(['1.0', '1.1', '未上报', '未上报'])
     expect(view.find('[aria-labelledby="node-upgrade-gost"]').exists()).toBe(false)
     messages.confirm.mockRejectedValueOnce('cancel')
     await manual(view).trigger('click')

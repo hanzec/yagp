@@ -124,15 +124,22 @@ func TestUpgradeSystemdWorkerRPC(t *testing.T) {
 	path := filepath.Join(dir, "node.yaml")
 	bin := t.TempDir()
 	callLog := filepath.Join(bin, "systemd-run.log")
+	failedUnit := filepath.Join(bin, "failed-unit")
+	workingDir := filepath.Join(bin, "working-directory")
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("YAGP_UPGRADE_TEST_CALLS", callLog)
+	t.Setenv("YAGP_UPGRADE_FAILED_UNIT", failedUnit)
+	t.Setenv("YAGP_UPGRADE_WORKING_DIR", workingDir)
+	writeUpgradeFixture(t, filepath.Join(dir, "yagp-daemon"), `#!/bin/sh
+printf '%s\n' "$PWD" > "$YAGP_UPGRADE_WORKING_DIR"
+`)
 	writeUpgradeFixture(t, filepath.Join(bin, "systemd-run"), `#!/bin/sh
 if [ "$1" = --version ]; then
   printf 'systemd %s\n' "$YAGP_UPGRADE_TEST_SYSTEMD_VERSION"
   exit 0
 fi
 printf '%s\n' "$@" > "$YAGP_UPGRADE_TEST_CALLS"
-if [ "$YAGP_UPGRADE_TEST_SYSTEMD_VERSION" = 239 ]; then
+if [ "$YAGP_UPGRADE_TEST_SYSTEMD_VERSION" = 219 ] || [ "$YAGP_UPGRADE_TEST_SYSTEMD_VERSION" = 239 ]; then
   for arg in "$@"; do
     case "$arg" in
       --working-directory=*|--property=Type=exec)
@@ -141,6 +148,22 @@ if [ "$YAGP_UPGRADE_TEST_SYSTEMD_VERSION" = 239 ]; then
         ;;
     esac
   done
+fi
+if [ "$YAGP_UPGRADE_TEST_SYSTEMD_VERSION" = 219 ]; then
+  for arg in "$@"; do
+    case "$arg" in
+      --collect|--property=WorkingDirectory=*)
+        echo "unsupported option $arg" >&2
+        exit 1
+        ;;
+    esac
+  done
+  if [ -e "$YAGP_UPGRADE_FAILED_UNIT" ]; then
+    echo 'Unit already exists' >&2
+    exit 1
+  fi
+  shift 2
+  exec "$@"
 fi
 if [ "$YAGP_UPGRADE_TEST_FAILURE" = fail ]; then
   echo 'worker launch failed' >&2
@@ -151,6 +174,9 @@ fi
 case "$1" in
   is-active) echo inactive; exit 3 ;;
   restart) exit 0 ;;
+  reset-failed)
+    [ "$2" = yagp-upgrade-42.service ] && rm "$YAGP_UPGRADE_FAILED_UNIT"
+    ;;
   *) exit 1 ;;
 esac
 `)
@@ -163,9 +189,12 @@ esac
 	control := controlServer{config: cfg}
 	ctx := t.Context()
 	request := &nodegrpc.NodeUpgradeRequest{Component: "gost", Version: "v3.3.3"}
-	for _, version := range []string{"239", "259~rc1"} {
+	for _, version := range []string{"219", "239", "259~rc1"} {
 		t.Run(version, func(t *testing.T) {
 			t.Setenv("YAGP_UPGRADE_TEST_SYSTEMD_VERSION", version)
+			if version == "219" {
+				writeUpgradeFixture(t, failedUnit, "failed")
+			}
 			state, err := control.StartUpgrade(ctx, request)
 			if err != nil || !state.GetSupported() || state.GetState() != "queued" || state.GetTargetVersion() != "v3.3.3" {
 				t.Fatalf("launch status = %v, %v", state, err)
@@ -174,11 +203,20 @@ esac
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantArgs := []string{"--unit=yagp-upgrade-42.service", "--collect", "--property=WorkingDirectory=" + dir}
-			if version != "239" {
-				wantArgs = append(wantArgs, "--property=Type=exec")
+			wantArgs := []string{"--unit=yagp-upgrade-42.service"}
+			if version == "219" {
+				wantArgs = append(wantArgs, "--", "/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "yagp-upgrade", dir)
+				if cwd, err := os.ReadFile(workingDir); err != nil || strings.TrimSpace(string(cwd)) != dir {
+					t.Fatalf("legacy worker working directory = %q, %v, want %q", cwd, err, dir)
+				}
+			} else {
+				wantArgs = append(wantArgs, "--collect", "--property=WorkingDirectory="+dir)
+				if version != "239" {
+					wantArgs = append(wantArgs, "--property=Type=exec")
+				}
+				wantArgs = append(wantArgs, "--")
 			}
-			wantArgs = append(wantArgs, "--", filepath.Join(dir, "yagp-daemon"), "upgrade-component", "-c", path,
+			wantArgs = append(wantArgs, filepath.Join(dir, "yagp-daemon"), "upgrade-component", "-c", path,
 				"--component", "gost", "--tag", "v3.3.3")
 			if got := strings.Split(strings.TrimSpace(string(args)), "\n"); !slices.Equal(got, wantArgs) {
 				t.Fatalf("worker arguments = %v, want %v", got, wantArgs)

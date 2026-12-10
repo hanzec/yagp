@@ -58,6 +58,11 @@ func (s *RuleSyncService) refreshNodeVersions(node model.GostNode, now time.Time
 	if err == nil && upgrade.ValidateTag("daemon", state.GetDaemonVersion()) {
 		required := nodeUpgradeAvailable(state, "daemon", s.panelVersion)
 		daemonUpgradeRequired = &required
+		if daemonAutoUpgradeRecovered(&node, state) {
+			if err := s.nodeRepo.ClearDaemonAutoUpgradeStatus(ctx, node.ID, node.DaemonAutoUpgradeTarget); err != nil {
+				logger.Debugf("清除节点 %d 的自动升级状态失败: %v", node.ID, err)
+			}
+		}
 	} else if status.Code(err) == codes.Unimplemented && upgrade.ValidateTag("daemon", s.panelVersion) {
 		// The node can still serve traffic, but its daemon predates online upgrades.
 		required := true

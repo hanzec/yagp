@@ -123,9 +123,12 @@
               </td>
               <td role="cell">
                 <span class="inventory-cell-label" aria-hidden="true">状态</span>
-                <span class="ops-status" :class="'is-' + (nodeStates[nodeHealthStatus(node)]?.tone || 'muted')">
-                  {{ nodeStates[nodeHealthStatus(node)]?.label || '未知' }}
-                </span>
+                <div class="inventory-node-statuses">
+                  <span class="ops-status" :class="'is-' + (nodeStates[nodeHealthStatus(node)]?.tone || 'muted')">
+                    {{ nodeStates[nodeHealthStatus(node)]?.label || '未知' }}
+                  </span>
+                  <span v-if="node.auto_upgrade_failed" class="ops-status is-danger">自动升级失败</span>
+                </div>
               </td>
               <td role="cell">
                 <span class="inventory-cell-label" aria-hidden="true">本期用量</span>
@@ -752,6 +755,7 @@ onBeforeUnmount(() => {
 .node-row-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .node-row-tags :deep(.el-tag) { max-width: 100%; }
 .node-row-tags :deep(.el-tag__content) { overflow: hidden; text-overflow: ellipsis; }
+.inventory-node-statuses { display: flex; flex-wrap: wrap; gap: 4px; }
 .node-page-heading { font-size: var(--ops-text-title); white-space: nowrap; }
 .node-detail-heading, .node-detail-parent, .node-detail-back { display: flex; align-items: center; }
 .node-detail-heading { flex-wrap: wrap; column-gap: 8px; }

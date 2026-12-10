@@ -72,6 +72,7 @@ func TestAutomaticNodeUpgradeIncludesNodesWithLegacyDisabledPolicy(t *testing.T)
 }
 
 func TestAutomaticNodeUpgradeRecordsFailuresAndPendingConfirmation(t *testing.T) {
+	const old, target, nextTarget = "0.1.72-abcdef0", "0.1.73-abcdef0", "0.1.74-abcdef0"
 	for _, tc := range []struct {
 		name       string
 		start      *nodegrpc.NodeUpgradeStatus
@@ -82,24 +83,25 @@ func TestAutomaticNodeUpgradeRecordsFailuresAndPendingConfirmation(t *testing.T)
 	}{
 		{"start rejected", nil, status.Error(codes.FailedPrecondition, "worker rejected"), "自动升级启动失败", 1, false},
 		{"worker failed", &nodegrpc.NodeUpgradeStatus{State: "failed", Error: "checksum mismatch"}, nil, "自动升级失败：checksum mismatch", 2, false},
-		{"confirmation unavailable", &nodegrpc.NodeUpgradeStatus{State: "queued", Component: "daemon", TargetVersion: "0.1.73-abcdef0"}, nil, "自动升级结果待确认", 2, true},
+		{"confirmation unavailable", &nodegrpc.NodeUpgradeStatus{State: "queued", Component: "daemon", TargetVersion: target}, nil, "自动升级结果待确认", 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newServiceTestDB(t)
 			remote := &automaticUpgradeAuditNode{
-				nodeUpgradeFixture: nodeUpgradeFixture{daemon: "0.1.72-abcdef0"},
+				nodeUpgradeFixture: nodeUpgradeFixture{daemon: old, started: make(chan string, 4)},
 				start:              tc.start, startError: tc.startError,
 			}
 			node := startServiceTestNode(t, remote)
 			saveServiceFixtures(t, db, &node)
 			s := NewNodeUpgradeService(db)
+			s.panelVersion = target
 			ctx := context.Background()
 			if tc.wait {
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithTimeout(ctx, time.Second)
 				defer cancel()
 			}
-			err := s.upgradeAutomatically(ctx, node.ID, "0.1.73-abcdef0")
+			err := s.upgradeAutomatically(ctx, node.ID, target)
 			if tc.wait {
 				requireServiceError(t, err, context.DeadlineExceeded)
 			} else {
@@ -116,7 +118,89 @@ func TestAutomaticNodeUpgradeRecordsFailuresAndPendingConfirmation(t *testing.T)
 					t.Fatalf("unconfirmed or failed upgrade reported success: %+v", entry)
 				}
 			}
+			saved, err := s.findNode(t.Context(), node.ID)
+			requireServiceError(t, err, nil)
+			wantFailure := !tc.wait
+			if saved.DaemonAutoUpgradeTarget != target || s.AutomaticUpgradeFailed(saved) != wantFailure {
+				t.Fatalf("persisted target = %q, automatic error = %q", saved.DaemonAutoUpgradeTarget, saved.DaemonAutoUpgradeError)
+			}
+			if len(remote.started) != 1 || <-remote.started != target {
+				t.Fatal("automatic attempt did not start exactly once")
+			}
+			if tc.wait {
+				return
+			}
+			restarted := NewNodeUpgradeService(db)
+			restarted.panelVersion = target
+			restarted.runAutomatic(t.Context())
+			if len(remote.started) != 0 {
+				t.Fatal("automatic upgrade retried the failed target")
+			}
+			_, _ = restarted.Upgrade(t.Context(), node.ID, "daemon")
+			if len(remote.started) != 1 || <-remote.started != target {
+				t.Fatal("manual upgrade could not retry a failed automatic target")
+			}
+			restarted.panelVersion = nextTarget
+			restarted.runAutomatic(t.Context())
+			if len(remote.started) != 1 || <-remote.started != nextTarget {
+				t.Fatal("automatic upgrade did not try the newer release")
+			}
 		})
+	}
+}
+
+func TestAutomaticNodeUpgradeReconcilesLateWorkerFailure(t *testing.T) {
+	const old, target = "0.1.72-abcdef0", "0.1.73-abcdef0"
+	db := newServiceTestDB(t)
+	remote := &runtimeMigrationUpgradeNode{
+		state: &nodegrpc.NodeUpgradeStatus{
+			Supported: true, DaemonVersion: old, Component: "daemon", TargetVersion: target, State: "failed", Error: "checksum mismatch",
+		},
+	}
+	node := startServiceTestNode(t, remote)
+	node.DaemonAutoUpgradeTarget = target
+	saveServiceFixtures(t, db, &node)
+	s := NewNodeUpgradeService(db)
+	s.panelVersion = target
+	s.runAutomatic(t.Context())
+	view, err := s.Get(t.Context(), node.ID)
+	requireServiceError(t, err, nil)
+	remote.mu.Lock()
+	starts := len(remote.starts)
+	remote.mu.Unlock()
+	if starts != 0 || !view.AutoUpgradeFailed || view.AutoUpgradeError != "checksum mismatch" {
+		t.Fatalf("late failure restarted the task or was not reported: starts=%d, view=%+v", starts, view)
+	}
+}
+
+func TestNodeHealthClearsAutomaticUpgradeFailureAfterRecovery(t *testing.T) {
+	const target = "0.1.73-abcdef0"
+	db := newServiceTestDB(t)
+	remote := &runtimeMigrationUpgradeNode{
+		state: &nodegrpc.NodeUpgradeStatus{Supported: true, DaemonVersion: target, RuntimeUpdateRequired: true},
+	}
+	node := startServiceTestNode(t, remote)
+	node.DaemonAutoUpgradeTarget, node.DaemonAutoUpgradeError = target, "worker rejected"
+	saveServiceFixtures(t, db, &node)
+	s := NewNodeUpgradeService(db)
+	s.panelVersion = target
+	health := NewRuleSyncService(db)
+	health.panelVersion = target
+	now := time.Now()
+	health.refreshNodeVersions(node, now)
+	saved, err := s.findNode(t.Context(), node.ID)
+	requireServiceError(t, err, nil)
+	if !s.AutomaticUpgradeFailed(saved) {
+		t.Fatal("cleared failure while runtime migration was still required")
+	}
+	remote.mu.Lock()
+	remote.state = &nodegrpc.NodeUpgradeStatus{Supported: true, DaemonVersion: target}
+	remote.mu.Unlock()
+	health.refreshNodeVersions(*saved, now.Add(nodeVersionRefreshInterval))
+	saved, err = s.findNode(t.Context(), node.ID)
+	requireServiceError(t, err, nil)
+	if saved.DaemonAutoUpgradeTarget != "" || saved.DaemonAutoUpgradeError != "" {
+		t.Fatalf("failed automatic upgrade was not cleared after recovery: target=%q, error=%q", saved.DaemonAutoUpgradeTarget, saved.DaemonAutoUpgradeError)
 	}
 }
 
@@ -283,7 +367,10 @@ type automaticUpgradeAuditNode struct {
 	startError error
 }
 
-func (n *automaticUpgradeAuditNode) StartUpgrade(context.Context, *nodegrpc.NodeUpgradeRequest) (*nodegrpc.NodeUpgradeStatus, error) {
+func (n *automaticUpgradeAuditNode) StartUpgrade(_ context.Context, req *nodegrpc.NodeUpgradeRequest) (*nodegrpc.NodeUpgradeStatus, error) {
+	if n.started != nil {
+		n.started <- req.GetVersion()
+	}
 	return n.start, n.startError
 }
 
