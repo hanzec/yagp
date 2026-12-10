@@ -481,18 +481,28 @@ func TestNodeHTTPBridgeOperations(t *testing.T) {
 		t.Fatalf("bridge log: %+v", &logs)
 	}
 	for _, test := range []struct {
-		rpcCode codes.Code
-		http    int
+		rpcCode     codes.Code
+		http        int
+		wantMessage string
 	}{
-		{codes.InvalidArgument, 400}, {codes.ResourceExhausted, 400}, {codes.Unimplemented, 501},
-		{codes.FailedPrecondition, 409}, {codes.NotFound, 409}, {codes.PermissionDenied, 409},
-		{codes.DeadlineExceeded, 504}, {codes.Unavailable, 502}, {codes.Unauthenticated, 502}, {codes.Internal, 500},
+		{codes.InvalidArgument, 400, ""}, {codes.ResourceExhausted, 400, ""}, {codes.Unimplemented, 501, ""},
+		{codes.FailedPrecondition, 409, ""}, {codes.NotFound, 409, ""}, {codes.PermissionDenied, 409, ""},
+		{codes.DeadlineExceeded, 504, ""}, {codes.Internal, 500, ""},
+		{codes.Unavailable, 502, "暂时无法联系节点服务"},
+		{codes.Unauthenticated, 502, "无法通过认证连接节点"},
 	} {
 		control.reject(nodegrpc.V1_GetGostServiceStatus_FullMethodName, test.rpcCode)
-		f.request(t, "GET", path+"/gost/service", "", test.http)
+		reply := f.request(t, "GET", path+"/gost/service", "", test.http)
+		if !strings.Contains(reply.Message, test.wantMessage) {
+			t.Fatalf("%s response = %q, want message containing %q", test.rpcCode, reply.Message, test.wantMessage)
+		}
 	}
 	control.reject(nodegrpc.V1_RestartGostService_FullMethodName, codes.FailedPrecondition)
 	f.request(t, "POST", path+"/gost/restart", "", 409)
+	control.reject(nodegrpc.V1_RestartGostService_FullMethodName, codes.Unauthenticated)
+	if reply := f.request(t, "POST", path+"/gost/restart", "", 502); !strings.Contains(reply.Message, "无法通过认证连接节点") {
+		t.Fatalf("unauthenticated restart response: %+v", reply)
+	}
 	control.reject(nodegrpc.V1_GetGostLogs_FullMethodName, codes.Unimplemented)
 	f.request(t, "GET", path+"/gost/logs", "", 501)
 
@@ -520,6 +530,46 @@ func TestNodeHTTPBridgeOperations(t *testing.T) {
 	audit := handlerData[handlerPage[model.OperationLog]](t, f.request(t, "GET", "/logs?resource_type=node", "", 200))
 	if audit.Total != 1 || len(audit.List) != 1 || audit.List[0].ResourceID != node.ID || audit.List[0].Details != "重启 Gost 服务" {
 		t.Fatalf("only successful node operations should appear in the audit log: %+v", audit)
+	}
+}
+
+func TestNodeHTTPRestartLosesConnectionBeforeReply(t *testing.T) {
+	f := newHandlerHTTPFixture(t)
+	f.registerNodes()
+	f.registerSettings()
+	node := model.GostNode{Name: "restart", Address: "127.0.0.1", Username: "restart", Password: handlerNodePassword}
+	if err := f.db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, disconnect := context.WithCancel(t.Context())
+	defer disconnect()
+	restartReceived := make(chan struct{}, 1)
+	startTestReportStream(t, ctx, startTestReportServer(t, f.db), node, func(ctx context.Context, method string, _ []byte) ([]byte, error) {
+		if method != nodegrpc.V1_RestartGostService_FullMethodName {
+			return nil, status.Error(codes.Unimplemented, method)
+		}
+		restartReceived <- struct{}{}
+		disconnect()
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	path := fmt.Sprintf("/nodes/%d", node.ID)
+	if reply := f.request(t, "POST", path+"/gost/restart", "", 502); !strings.Contains(reply.Message, "Gost 重启结果待确认") {
+		t.Fatalf("disconnected restart response: %+v", reply)
+	}
+	select {
+	case <-restartReceived:
+	default:
+		t.Fatal("the node did not receive the restart request")
+	}
+	for _, suffix := range []string{"/gost/service", "/firewall", "/gost/logs"} {
+		if reply := f.request(t, "GET", path+suffix, "", 502); !strings.Contains(reply.Message, "暂时无法联系节点服务") {
+			t.Fatalf("%s response during disconnect: %+v", suffix, reply)
+		}
+	}
+	audit := handlerData[handlerPage[model.OperationLog]](t, f.request(t, "GET", "/logs?resource_type=node", "", 200))
+	if audit.Total != 0 {
+		t.Fatalf("unconfirmed restart entered the audit log: %+v", audit)
 	}
 }
 

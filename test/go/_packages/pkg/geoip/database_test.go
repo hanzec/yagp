@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -116,17 +118,22 @@ func TestDatabaseRefreshDownloadsOnEveryStartupAndReplacesCache(t *testing.T) {
 func TestDatabaseRefreshFailurePreservesCurrentDatabase(t *testing.T) {
 	oldData, _ := countryDatabaseVersions(t)
 	for _, tc := range []struct {
-		name   string
-		status int
-		body   []byte
+		name      string
+		status    int
+		body      []byte
+		truncated bool
 	}{
-		{"download failed", http.StatusServiceUnavailable, nil},
-		{"invalid database", http.StatusOK, []byte("incomplete database")},
+		{name: "download failed", status: http.StatusServiceUnavailable},
+		{name: "invalid database", status: http.StatusOK, body: []byte("incomplete database")},
+		{name: "truncated response", status: http.StatusOK, body: oldData[:len(oldData)/2], truncated: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var downloads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				downloads.Add(1)
+				if tc.truncated {
+					w.Header().Set("Content-Length", strconv.Itoa(len(oldData)))
+				}
 				w.WriteHeader(tc.status)
 				_, _ = w.Write(tc.body)
 			}))
@@ -139,8 +146,8 @@ func TestDatabaseRefreshFailurePreservesCurrentDatabase(t *testing.T) {
 			if err := db.Load(); err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Refresh(t.Context()); err == nil {
-				t.Fatal("invalid refresh succeeded")
+			if err := db.Refresh(t.Context()); err == nil || tc.truncated && !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("unexpected refresh result: %v", err)
 			}
 			if !db.Ready() {
 				t.Fatal("refresh failure discarded the loaded database")
@@ -158,6 +165,40 @@ func TestDatabaseRefreshFailurePreservesCurrentDatabase(t *testing.T) {
 				t.Fatalf("lookups retried the failed download: %d requests", downloads.Load())
 			}
 		})
+	}
+}
+
+func TestDatabaseRefreshKeepsLoadedDataWhenCacheCannotBeReplaced(t *testing.T) {
+	oldData, newData := countryDatabaseVersions(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(newData)
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "country.mmdb")
+	if err := os.WriteFile(path, oldData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db := NewDatabase(path, server.URL)
+	if err := db.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	var linkErr *os.LinkError
+	if err := db.Refresh(t.Context()); !errors.As(err, &linkErr) || linkErr.Op != "rename" {
+		t.Fatalf("refresh with a directory at the cache path = %v, want rename failure", err)
+	}
+	if code, err := db.Country(t.Context(), netip.MustParseAddr("81.2.69.142")); code != "GB" || err != nil {
+		t.Fatalf("lookup after failed save = %q, %v", code, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "country.mmdb" || !entries[0].IsDir() {
+		t.Fatalf("failed refresh left staged data: %v, %v", entries, err)
 	}
 }
 

@@ -55,6 +55,7 @@ func (r *Router) setupStatic(engine *gin.Engine) {
 			if !strings.Contains(path.Base(fileItem), ".") {
 				indexData, err := fs.ReadFile(staticFS, "index.html")
 				if err == nil {
+					c.Header("Cache-Control", "private, no-store")
 					c.Data(http.StatusOK, "text/html; charset=utf-8", indexData)
 					return
 				}
@@ -66,6 +67,9 @@ func (r *Router) setupStatic(engine *gin.Engine) {
 			return
 		}
 
+		if fileItem == "index.html" {
+			c.Header("Cache-Control", "private, no-store")
+		}
 		// 获取扩展名并设置正确的 MIME 类型
 		ext := path.Ext(fileItem)
 		contentType := mime.TypeByExtension(ext)

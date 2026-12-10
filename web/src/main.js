@@ -4,7 +4,10 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import App from './App.vue'
 import router from './router'
+import { watchForStaleAssets } from './utils/stale-assets'
 import './style.css'
+
+watchForStaleAssets(import.meta.url)
 
 // 尽早设置标题以防止闪烁
 const savedTitle = localStorage.getItem('siteTitle')

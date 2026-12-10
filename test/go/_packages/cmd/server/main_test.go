@@ -95,6 +95,72 @@ func TestServerMigratesAndSeedsSettingsOnce(t *testing.T) {
 	}
 }
 
+func TestSQLiteTrafficReportWaitsForConcurrentWriter(t *testing.T) {
+	db := testSQLite(t)
+	if err := db.AutoMigrate(&model.GostNode{}, &model.GostRule{}); err != nil {
+		t.Fatal(err)
+	}
+	node := model.GostNode{Name: "entry"}
+	if err := db.Create(&node).Error; err != nil {
+		t.Fatal(err)
+	}
+	rule := model.GostRule{Name: "forward", Type: model.RuleTypeForward, NodeID: &node.ID, ListenPort: 12001}
+	if err := db.Create(&rule).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	writer := db.Begin()
+	if writer.Error != nil {
+		t.Fatal(writer.Error)
+	}
+	defer writer.Rollback()
+	if err := writer.Model(&node).Update("name", "renamed").Error; err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	report := service.NewObserverService(db)
+
+	cancelledCtx, cancelReport := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancelReport()
+	if err := report.RecordTraffic(cancelledCtx, node.ID, []service.TrafficSample{{
+		RuleID: rule.ID, ObserverCounters: model.ObserverCounters{InputBytes: 100},
+	}}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("traffic report waiting on the writer after its deadline = %v", err)
+	}
+
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		close(started)
+		result <- report.RecordTraffic(ctx, node.ID, []service.TrafficSample{{
+			RuleID: rule.ID, ObserverCounters: model.ObserverCounters{InputBytes: 12, OutputBytes: 5, Connections: 2},
+		}})
+	}()
+	<-started
+	select {
+	case err := <-result:
+		t.Fatalf("traffic report returned before the writer committed: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if err := writer.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&rule, rule.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&node, node.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rule.TotalBytes != 17 || rule.TotalRequests != 2 || node.TotalBytes != 17 || node.Name != "renamed" {
+		t.Fatalf("stored totals: rule = %d bytes and %d requests, node = %d bytes (%s)", rule.TotalBytes, rule.TotalRequests, node.TotalBytes, node.Name)
+	}
+}
+
 func TestServerMigratesGlobalAllowlistToExistingTunnels(t *testing.T) {
 	db := testSQLite(t)
 	for _, statement := range []string{
@@ -153,6 +219,10 @@ func TestServerDatabaseConfigurationErrors(t *testing.T) {
 		if _, err := initDatabase(cfg); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("init database %q/%q = %v, want %q", test.name, test.dsn, err, test.want)
 		}
+	}
+	cfg := &config.Config{Database: config.DatabaseConfig{Type: "sqlite", Path: t.TempDir()}}
+	if db, err := initDatabase(cfg); db != nil || err == nil || !strings.Contains(err.Error(), "unable to open database file") {
+		t.Fatalf("initializing SQLite with a directory as the database path = %v, %v", db, err)
 	}
 }
 

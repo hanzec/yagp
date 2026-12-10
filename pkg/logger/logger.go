@@ -61,8 +61,8 @@ func Init(cfg *Config) error {
 			return err
 		}
 
-		// 打开日志文件
-		file, err := os.OpenFile(cfg.Output, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		// 每次启动重新写入文件日志。
+		file, err := os.OpenFile(cfg.Output, os.O_TRUNC|os.O_CREATE|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
 		}

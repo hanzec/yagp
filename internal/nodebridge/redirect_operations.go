@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"yagp/pkg/gost"
@@ -89,7 +90,7 @@ func (s *controlServer) ConfigureTransparentRedirect(ctx context.Context, req *n
 	if err != nil {
 		return nil, err
 	}
-	live, err := inspectRedirectTable(ruleset, table, current, action != remove)
+	live, err := inspectRedirectTable(ctx, nft, ruleset, table, current, action != remove)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -292,7 +293,7 @@ func redirectRuleset(ctx context.Context) (string, []byte, error) {
 	return nft, ruleset, nil
 }
 
-func inspectRedirectTable(ruleset []byte, table string, current redirectState, checkManual bool) (bool, error) {
+func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table string, current redirectState, checkManual bool) (bool, error) {
 	var listing struct {
 		Objects []nftObject `json:"nftables"`
 	}
@@ -379,6 +380,17 @@ func inspectRedirectTable(ruleset []byte, table string, current redirectState, c
 		switch {
 		case outputComment != "":
 			return false, fmt.Errorf("%s: expected %q, found comment %q on output jump to proxy_output in nft JSON", mismatch, expectedComment, outputComment)
+		case foundOutputJump && current.Version == 1:
+			// nft 1.0.4 omits table comments from JSON. v1 stores the marker only on the table.
+			text, err := nftOutput(ctx, nft, nil, "-nn", "list", "table", "inet", table)
+			if err != nil {
+				return false, fmt.Errorf("%s: expected %q, read table comment in nft text: %w", mismatch, expectedComment, err)
+			}
+			header := fmt.Sprintf("table inet %s {\n\tcomment %q\n", table, expectedComment)
+			if strings.HasPrefix(string(text), header) {
+				return true, manualRedirect
+			}
+			return false, fmt.Errorf("%s: expected %q, no matching table comment in nft text", mismatch, expectedComment)
 		case foundOutputJump:
 			return false, fmt.Errorf("%s: expected %q, missing comment on output jump to proxy_output and on the table in nft JSON", mismatch, expectedComment)
 		default:
@@ -486,7 +498,7 @@ func (s *controlServer) restoreTransparentRedirect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	live, err := inspectRedirectTable(ruleset, table, current, true)
+	live, err := inspectRedirectTable(ctx, nft, ruleset, table, current, true)
 	if err != nil {
 		return suspendRedirectOnConflict(ctx, nft, table, live, fmt.Errorf("check nftables against saved state %q: %w", path, err))
 	}

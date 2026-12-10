@@ -131,6 +131,7 @@ var (
 	ErrTunnelEndpointRestart      = New(10241, "自动重启关联隧道失败，请检查隧道状态、节点连接和面板日志", http.StatusBadGateway)
 	ErrTunnelRelayConfigRequired  = New(10242, "请提供隧道协议和 Relay 端口", http.StatusBadRequest)
 	ErrTunnelMultipleConnections  = New(10243, "此隧道包含多对端点，请在端点管理中修改端点配置", http.StatusConflict)
+	ErrTunnelRedirectRevision     = New(10244, "入口节点当前 nftables 规则与保存的透明分流版本不一致，请查看面板日志中的版本详情", http.StatusConflict)
 )
 
 func TunnelProbeDaemonUnsupported(nodeRole string) *BizError {

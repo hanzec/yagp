@@ -166,7 +166,7 @@ type redirectLifecycleNode struct {
 	redirectActive bool
 	prepareCode    codes.Code
 	rejectApply    bool
-	removeCode     codes.Code
+	removeErr      error
 	rejectResource string
 }
 
@@ -214,8 +214,8 @@ func (n *redirectLifecycleNode) ConfigureTransparentRedirect(_ context.Context, 
 		n.lastRelayHosts = append([]string(nil), request.GetRelayHosts()...)
 		n.redirectActive = true
 	case nodegrpc.TransparentRedirectAction_TRANSPARENT_REDIRECT_ACTION_REMOVE:
-		if n.removeCode != codes.OK {
-			return nil, status.Error(n.removeCode, "cannot remove redirect")
+		if n.removeErr != nil {
+			return nil, n.removeErr
 		}
 		n.redirectActive = false
 	default:

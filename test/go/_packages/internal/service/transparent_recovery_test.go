@@ -15,6 +15,7 @@ import (
 	"yagp/pkg/gost"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 )
 
@@ -126,7 +127,7 @@ func TestTransparentTunnelCanRetryStopAfterNodeFailures(t *testing.T) {
 	chain := clashTunnelChainName(f.tunnel.ID)
 
 	f.entryNode.mu.Lock()
-	f.entryNode.removeCode = codes.Unavailable
+	f.entryNode.removeErr = status.Error(codes.Unavailable, "node disconnected")
 	f.entryNode.mu.Unlock()
 	requireServiceError(t, f.stop(), bizerrors.ErrTunnelTransparentRedirect)
 	requireServiceError(t, f.service.Delete(f.tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelTransparentRedirect)
@@ -136,7 +137,7 @@ func TestTransparentTunnelCanRetryStopAfterNodeFailures(t *testing.T) {
 	}
 
 	f.entryNode.mu.Lock()
-	f.entryNode.removeCode = codes.OK
+	f.entryNode.removeErr = nil
 	f.entryNode.reject = map[string]int{"DELETE /config/services/" + docker: http.StatusBadGateway}
 	f.entryNode.mu.Unlock()
 	if err := f.stop(); err == nil {
@@ -153,6 +154,25 @@ func TestTransparentTunnelCanRetryStopAfterNodeFailures(t *testing.T) {
 	requireServiceError(t, f.stop(), nil)
 	requireServiceError(t, f.stop(), nil)
 	f.assertStopped(t)
+}
+
+func TestTransparentTunnelStopReportsRevisionConflict(t *testing.T) {
+	f := newTransparentTestTunnel(t)
+	requireServiceError(t, f.start(), nil)
+	f.entryNode.mu.Lock()
+	f.entryNode.removeErr = status.Error(codes.FailedPrecondition, "existing table inet yagp_redirect_4 does not match the saved transparent redirect revision")
+	f.entryNode.mu.Unlock()
+
+	err := f.stop()
+	if err == nil || !strings.Contains(err.Error(), "当前 nftables 规则与保存的透明分流版本不一致") {
+		t.Fatalf("stop error = %v, want transparent redirect revision conflict", err)
+	}
+	current, err := f.service.GetByID(f.tunnel.ID)
+	requireServiceError(t, err, nil)
+	active, _, _ := f.entryNode.redirectStatus()
+	if !active || current.Status != model.TunnelStatusRunning || f.entryNode.service(entranceServiceName(f.source.ID)).Name == "" {
+		t.Fatal("revision conflict disrupted the running tunnel")
+	}
 }
 
 func TestTransparentTunnelRollsBackFailedRuntimeTransactions(t *testing.T) {
@@ -311,7 +331,7 @@ func TestTransparentRelaySyncWaitsForRedirectUpdate(t *testing.T) {
 		}
 	}
 	f.entryNode.mu.Lock()
-	f.entryNode.removeCode = codes.Unimplemented
+	f.entryNode.removeErr = status.Error(codes.Unimplemented, "cannot remove redirect")
 	f.entryNode.mu.Unlock()
 	requireServiceError(t, f.stop(), nil)
 	f.assertStopped(t)

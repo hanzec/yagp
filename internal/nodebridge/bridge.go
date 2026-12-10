@@ -65,7 +65,7 @@ func run(ctx context.Context, cfg Config, dial func(context.Context, string, str
 	if err != nil {
 		return err
 	}
-	panelClient, err := NewPanelClient(host, cfg.ReportCAFile, cfg.ReportCertSHA256)
+	panelClient, err := NewPanelClient(host, cfg.ReportCAFile, cfg.ReportCertSHA256, cfg.ConfigFile)
 	if err != nil {
 		return fmt.Errorf("configure panel TLS: %w", err)
 	}

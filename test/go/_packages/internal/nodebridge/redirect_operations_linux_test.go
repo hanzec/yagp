@@ -125,6 +125,84 @@ esac
 	}
 }
 
+func TestRemoveLegacyTransparentRedirectUsesTableCommentOmittedFromJSON(t *testing.T) {
+	const expected = "yagp redirect version 1 revision 1"
+	for _, tc := range []struct {
+		name      string
+		table     string
+		comment   string
+		lookupErr string
+		wantOK    bool
+	}{
+		{name: "matching table comment", table: "yagp_redirect_4", comment: "\tcomment \"" + expected + "\"\n", wantOK: true},
+		{name: "absent comment", table: "yagp_redirect_4"},
+		{name: "different revision", table: "yagp_redirect_4", comment: "\tcomment \"yagp redirect version 1 revision 2\"\n"},
+		{name: "nested rule comment", table: "yagp_redirect_4", comment: "\tchain output {\n\t\tcomment \"" + expected + "\"\n\t}\n"},
+		{name: "different table", table: "outside", comment: "\tcomment \"" + expected + "\"\n"},
+		{name: "text lookup fails", table: "yagp_redirect_4", lookupErr: "No such file or directory"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("PATH", dir)
+			applied := filepath.Join(dir, "applied")
+			t.Setenv("YAGP_TEST_NFT_APPLIED", applied)
+			t.Setenv("YAGP_TEST_NFT_TABLE", "table inet "+tc.table+" {\n"+tc.comment+"}\n")
+			t.Setenv("YAGP_TEST_NFT_LOOKUP_ERROR", tc.lookupErr)
+			const program = `#!/bin/sh
+case "$*" in
+  '-j -nn list ruleset') echo '{"nftables":[{"metainfo":{"version":"1.0.4"}},{"table":{"family":"inet","name":"yagp_redirect_4","handle":1}},{"rule":{"family":"inet","table":"yagp_redirect_4","chain":"output","handle":5,"expr":[{"jump":{"target":"proxy_output"}}]}}]}' ;;
+  '-nn list table inet yagp_redirect_4')
+    if [ -n "$YAGP_TEST_NFT_LOOKUP_ERROR" ]; then
+      printf '%s\n' "$YAGP_TEST_NFT_LOOKUP_ERROR" >&2
+      exit 1
+    fi
+    printf '%s' "$YAGP_TEST_NFT_TABLE" ;;
+  '-c -f -') /bin/cat >/dev/null ;;
+  '-f -') /bin/cat >"$YAGP_TEST_NFT_APPLIED" ;;
+  *) exit 1 ;;
+esac
+`
+			writeUpgradeFixture(t, filepath.Join(dir, "nft"), program)
+			control := &controlServer{config: Config{NodeID: 4, ConfigFile: filepath.Join(dir, "node.yaml")}}
+			path := redirectStatePath(control.config)
+			const previous = `{"version":1,"revision":1,"owner":"rule-4","port":12345,"mark":1493172224}`
+			if err := os.WriteFile(path, []byte(previous), 0600); err != nil {
+				t.Fatal(err)
+			}
+
+			_, err := control.ConfigureTransparentRedirect(t.Context(), &nodegrpc.TransparentRedirectRequest{
+				Action: nodegrpc.TransparentRedirectAction_TRANSPARENT_REDIRECT_ACTION_REMOVE, Owner: "rule-4",
+			})
+			if !tc.wantOK {
+				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), expected) {
+					t.Fatalf("remove error = %v, want revision conflict", err)
+				}
+				if tc.lookupErr != "" && !strings.Contains(err.Error(), "read table comment in nft text: "+tc.lookupErr) {
+					t.Fatalf("remove error = %v, want text lookup failure", err)
+				}
+				if _, statErr := os.Stat(applied); !os.IsNotExist(statErr) {
+					t.Fatalf("unverified table reached nft apply: %v", statErr)
+				}
+				if data, err := os.ReadFile(path); err != nil || string(data) != previous {
+					t.Fatalf("state after failed removal = %q, %v", data, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("remove legacy redirect: %v", err)
+			}
+			batch, err := os.ReadFile(applied)
+			if err != nil || string(batch) != "add table inet yagp_redirect_4\ndelete table inet yagp_redirect_4\n" {
+				t.Fatalf("removal batch = %q, %v", batch, err)
+			}
+			state, err := readRedirectState(path)
+			if err != nil || state.Owner != "" || state.Version != redirectRulesVersion || state.Revision != 2 {
+				t.Fatalf("removed state = %+v, %v", state, err)
+			}
+		})
+	}
+}
+
 func TestConfigureTransparentRedirectRejectsInvalidRequestsAndNodeState(t *testing.T) {
 	const prepare = nodegrpc.TransparentRedirectAction_TRANSPARENT_REDIRECT_ACTION_PREPARE
 	bin := t.TempDir()
