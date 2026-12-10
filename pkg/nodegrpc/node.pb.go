@@ -877,6 +877,8 @@ type NodeUpgradeStatus struct {
 	State                 string                 `protobuf:"bytes,6,opt,name=state,proto3" json:"state,omitempty"`
 	Error                 string                 `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
 	RuntimeUpdateRequired bool                   `protobuf:"varint,8,opt,name=runtime_update_required,json=runtimeUpdateRequired,proto3" json:"runtime_update_required,omitempty"`
+	UpgradeHelperVersion  string                 `protobuf:"bytes,9,opt,name=upgrade_helper_version,json=upgradeHelperVersion,proto3" json:"upgrade_helper_version,omitempty"`
+	SystemdVersion        string                 `protobuf:"bytes,10,opt,name=systemd_version,json=systemdVersion,proto3" json:"systemd_version,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -965,6 +967,20 @@ func (x *NodeUpgradeStatus) GetRuntimeUpdateRequired() bool {
 		return x.RuntimeUpdateRequired
 	}
 	return false
+}
+
+func (x *NodeUpgradeStatus) GetUpgradeHelperVersion() string {
+	if x != nil {
+		return x.UpgradeHelperVersion
+	}
+	return ""
+}
+
+func (x *NodeUpgradeStatus) GetSystemdVersion() string {
+	if x != nil {
+		return x.SystemdVersion
+	}
+	return ""
 }
 
 type ReportRequest struct {
@@ -2001,7 +2017,7 @@ const file_node_proto_rawDesc = "" +
 	"calibrated\"L\n" +
 	"\x12NodeUpgradeRequest\x12\x1c\n" +
 	"\tcomponent\x18\x01 \x01(\tR\tcomponent\x12\x18\n" +
-	"\aversion\x18\x02 \x01(\tR\aversion\"\xa4\x02\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\"\x83\x03\n" +
 	"\x11NodeUpgradeStatus\x12\x1c\n" +
 	"\tsupported\x18\x01 \x01(\bR\tsupported\x12!\n" +
 	"\fgost_version\x18\x02 \x01(\tR\vgostVersion\x12%\n" +
@@ -2010,7 +2026,10 @@ const file_node_proto_rawDesc = "" +
 	"\x0etarget_version\x18\x05 \x01(\tR\rtargetVersion\x12\x14\n" +
 	"\x05state\x18\x06 \x01(\tR\x05state\x12\x14\n" +
 	"\x05error\x18\a \x01(\tR\x05error\x126\n" +
-	"\x17runtime_update_required\x18\b \x01(\bR\x15runtimeUpdateRequired\"a\n" +
+	"\x17runtime_update_required\x18\b \x01(\bR\x15runtimeUpdateRequired\x124\n" +
+	"\x16upgrade_helper_version\x18\t \x01(\tR\x14upgradeHelperVersion\x12'\n" +
+	"\x0fsystemd_version\x18\n" +
+	" \x01(\tR\x0esystemdVersion\"a\n" +
 	"\rReportRequest\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\x04R\x06nodeId\x127\n" +
 	"\vobservation\x18\x02 \x01(\v2\x15.proto.ObserveRequestR\vobservation\"o\n" +

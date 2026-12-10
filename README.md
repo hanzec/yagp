@@ -118,9 +118,11 @@ curl -fsSL "https://raw.githubusercontent.com/hanzec/yagp/refs/tags/${version}/s
 
 ### 升级已安装节点
 
-节点清单显示已安装的 Gost 版本。在节点详情的 **版本与升级** 中可手动将 Gost 升级到最新稳定版，面板在确认升级后查询版本。`yagp-daemon` 跟随面板版本，已连接且需要更新的节点显示黄色 **需要升级**。面板会自动尝试升级所有支持在线升级的节点，也可以在节点配置中手动升级守护程序。在线升级需要 systemd 和可用的系统 D-Bus。
+节点清单显示已安装的 Gost 版本。在节点详情的 **版本与升级** 中可手动将 Gost 升级到最新稳定版，面板在确认升级后查询版本。**配置 → yagp-daemon** 显示守护程序、更新助手和 systemd 的版本。更新助手使用磁盘上的 `yagp-daemon`，它的版本可能与运行中的守护程序不同。
 
-旧版按节点 ID 存放的配置和运行文件会在 systemd 节点升级或 OpenRC 节点重新注册时迁移到 `/etc/yagp-daemon`。若旧版 CentOS 报 `systemd-run: unrecognized option '--working-directory'`，用下方的安装脚本 `upgrade` 命令更新一次守护进程。
+`yagp-daemon` 跟随面板版本。面板会自动尝试升级所有支持在线升级的节点。确认升级失败后，节点清单显示红色 **自动升级失败**，面板暂停对当前目标版本的自动尝试，仍可在节点配置中手动重试。在线升级需要 systemd 和可用的系统 D-Bus。
+
+旧版按节点 ID 存放的配置和运行文件会在 systemd 节点升级或 OpenRC 节点重新注册时迁移到 `/etc/yagp-daemon`。升级任务由节点上正在运行的守护进程启动。若日志出现 `systemd-run: unrecognized option '--working-directory'`，在节点主机上用下方的 `upgrade` 命令原地更新一次，之后即可继续使用面板升级。
 
 从公网 gRPC 迁移到 WebSocket 时，先备份面板数据库和节点配置，再更新面板及反向代理。节点显示离线后重新签发令牌，以 root 原地注册。把 `42` 换成原节点 ID。迁移保留节点 ID 和 nftables 配置，systemd 服务切换期间转发会短暂中断。
 
@@ -130,7 +132,7 @@ curl -fsSL "https://raw.githubusercontent.com/hanzec/yagp/refs/tags/${version}/s
   | YAGP_DAEMON_VERSION="$version" bash -s -- reenroll --node-id 42 --host 'panel.example.com' --token 'TOKEN_FROM_PANEL'
 ```
 
-迁移完成后，可在 systemd 主机上用 `upgrade` 更新守护进程。旧主机若装了多个节点，先卸载多余实例。
+在 systemd 节点主机上，可用 `upgrade` 更新已安装的守护进程。标签应与面板版本一致，并包含所需的 systemd 兼容修复。旧主机若装了多个节点，先卸载多余实例。
 
 ```bash
 version='RELEASE_TAG'

@@ -31,6 +31,8 @@ type UpgradeStatus struct {
 	Supported             bool   `json:"-"`
 	RuntimeUpdateRequired bool   `json:"-"`
 	DaemonVersion         string `json:"-"`
+	UpgradeHelperVersion  string `json:"-"`
+	SystemdVersion        string `json:"-"`
 	GostVersion           string `json:"-"`
 	Component             string `json:"component"`
 	Tag                   string `json:"tag"`
@@ -48,6 +50,7 @@ func (s *controlServer) GetUpgradeStatus(ctx context.Context, _ *emptypb.Empty) 
 	}
 	return &nodegrpc.NodeUpgradeStatus{
 		Supported: current.Supported, GostVersion: current.GostVersion, DaemonVersion: current.DaemonVersion,
+		UpgradeHelperVersion: current.UpgradeHelperVersion, SystemdVersion: current.SystemdVersion,
 		RuntimeUpdateRequired: current.RuntimeUpdateRequired,
 		Component:             current.Component, TargetVersion: current.Tag, State: current.State, Error: current.Message,
 	}, nil
@@ -84,14 +87,23 @@ func StartUpgrade(ctx context.Context, cfg Config, configPath, component, tag st
 	if err != nil {
 		return err
 	}
-	args := []string{"--unit=" + upgradeUnit(cfg.NodeID), "--collect", "--property=WorkingDirectory=" + dir}
-	// systemd 239 accepts the WorkingDirectory property, but Type=exec arrived in 240.
+	unit := upgradeUnit(cfg.NodeID)
+	args := []string{"--unit=" + unit}
+	worker := []string{filepath.Join(dir, "yagp-daemon"), "upgrade-component", "-c", configPath,
+		"--component", component, "--tag", tag}
+	if version >= 236 {
+		args = append(args, "--collect", "--property=WorkingDirectory="+dir)
+	} else {
+		// Older managers cannot collect failed workers, and systemd 219 cannot set a transient WorkingDirectory.
+		_ = upgradeCommand(ctx, "systemctl", "reset-failed", unit)
+		worker = append([]string{"/bin/sh", "-c", `cd "$1" && shift && exec "$@"`, "yagp-upgrade", dir}, worker...)
+	}
+	// Type=exec is available starting with systemd 240.
 	if version >= 240 {
 		args = append(args, "--property=Type=exec")
 	}
-	args = append(args, "--", filepath.Join(dir, "yagp-daemon"), "upgrade-component", "-c", configPath,
-		"--component", component, "--tag", tag)
-	return upgradeCommand(ctx, "systemd-run", args...)
+	args = append(args, "--")
+	return upgradeCommand(ctx, "systemd-run", append(args, worker...)...)
 }
 
 func systemdRunVersion(ctx context.Context) (int, error) {
@@ -115,12 +127,14 @@ func ReadUpgradeStatus(ctx context.Context, cfg Config, configPath string) (Upgr
 	status := UpgradeStatus{}
 	supported := supportsUpgrade(configPath)
 	if configPath != "" {
-		dir := filepath.Dir(configPath)
+		dir, err := filepath.Abs(filepath.Dir(configPath))
+		if err != nil {
+			return UpgradeStatus{}, err
+		}
 		legacyDir := ""
 		if configPath == filepath.Join(DefaultNodeStateDir, "node.yaml") && cfg.RuntimeLayout >= RuntimeLayoutVersion {
 			legacyDir = filepath.Join(dir, strconv.FormatUint(cfg.NodeID, 10))
 		}
-		var err error
 		if status, err = readCurrentUpgradeOperation(dir, legacyDir); err != nil {
 			return UpgradeStatus{}, err
 		}
@@ -134,11 +148,28 @@ func ReadUpgradeStatus(ctx context.Context, cfg Config, configPath string) (Upgr
 			}
 		}
 		status.GostVersion, _ = executableVersion(ctx, filepath.Join(dir, "gost"), "gost")
+		// The transient upgrade service starts a fresh process from the installed binary.
+		status.UpgradeHelperVersion, _ = executableVersion(ctx, filepath.Join(dir, "yagp-daemon"), "daemon")
+		status.SystemdVersion = runningSystemdVersion(ctx)
 	}
 	status.Supported = supported
 	status.RuntimeUpdateRequired = runtimeUpdateRequired(cfg, configPath, systemdUnitDir)
 	status.DaemonVersion = buildinfo.Version
 	return status, nil
+}
+
+func runningSystemdVersion(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=Version").Output()
+	if err != nil {
+		return ""
+	}
+	version, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "Version=")
+	if !ok {
+		return ""
+	}
+	return version
 }
 
 func readCurrentUpgradeOperation(dir, legacyDir string) (UpgradeStatus, error) {

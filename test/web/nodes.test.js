@@ -429,6 +429,27 @@ describe('node inventory', () => {
     expect(view.get('.detail-meta .ops-status.is-success').text()).toBe('在线')
   })
 
+  it('shows an automatic upgrade failure in red alongside node health and clears it on refresh', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const failed = { ...primary, health_status: 'upgrade_required', auto_upgrade_failed: true }
+    api.getNodeList.mockResolvedValueOnce(list([failed, newNode]))
+    api.getNode.mockResolvedValueOnce(response(failed))
+    const view = open()
+    await flushPromises()
+    const [failedRow, otherRow] = view.findAll('tbody tr')
+    expect(failedRow.get('.ops-status.is-danger').text()).toBe('自动升级失败')
+    expect(failedRow.get('.ops-status.is-warning').text()).toBe('需要升级')
+    expect(otherRow.find('.ops-status.is-danger').exists()).toBe(false)
+
+    await openDetail(view)
+    const metadata = view.get('.detail-meta')
+    expect(metadata.get('.ops-status.is-danger').text()).toBe('自动升级失败')
+    expect(metadata.get('.ops-status.is-warning').text()).toBe('需要升级')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(metadata.find('.ops-status.is-danger').exists()).toBe(false)
+    expect(metadata.get('.ops-status.is-success').text()).toBe('在线')
+  })
+
   it('shows only the current usage and limit in the list and detail', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const previousPeriod = { ...primary, traffic_limit_bytes: 5e9, traffic_reset_period: 'monthly', traffic_current_period_used_bytes: null }
@@ -969,7 +990,8 @@ describe('node actions', () => {
 
   it('opens Gost upgrades from the service card and daemon upgrades inside node configuration', async () => {
     api.getNodeUpgradeStatus.mockResolvedValue(response({
-      available: true, gost_version: 'v3.2.8', daemon_version: '1.0', latest_daemon_version: '1.1'
+      available: true, gost_version: 'v3.2.8', daemon_version: '0.1.175-a974b8f', latest_daemon_version: '0.1.200-e075502',
+      upgrade_helper_version: '0.1.174-1234567', systemd_version: '219'
     }))
     const view = open()
     await flushPromises()
@@ -995,7 +1017,11 @@ describe('node actions', () => {
     expect(view.findAll('[role="dialog"]')).toHaveLength(1)
     const daemon = settings.get('#pane-daemon')
     expect(daemon.text()).toContain('自动升级')
-    expect(daemon.text()).toContain('1.1')
+    const versions = Object.fromEntries(daemon.findAll('.upgrade-versions dt')
+      .map(label => [label.text(), label.element.nextElementSibling.textContent.trim()]))
+    expect(versions).toEqual({
+      守护程序版本: '0.1.175-a974b8f', 面板版本: '0.1.200-e075502', 更新助手版本: '0.1.174-1234567', 'systemd 版本': '219'
+    })
     expect(daemon.text()).not.toContain('v3.2.8')
   })
 

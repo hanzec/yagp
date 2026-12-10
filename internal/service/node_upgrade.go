@@ -35,8 +35,12 @@ type NodeUpgradeView struct {
 	Reason                string `json:"reason,omitempty"`
 	GostVersion           string `json:"gost_version"`
 	DaemonVersion         string `json:"daemon_version"`
+	UpgradeHelperVersion  string `json:"upgrade_helper_version"`
+	SystemdVersion        string `json:"systemd_version"`
 	LatestDaemonVersion   string `json:"latest_daemon_version"`
 	DaemonUpdateAvailable bool   `json:"daemon_update_available"`
+	AutoUpgradeFailed     bool   `json:"auto_upgrade_failed,omitempty"`
+	AutoUpgradeError      string `json:"auto_upgrade_error,omitempty"`
 	Component             string `json:"component"`
 	TargetVersion         string `json:"target_version"`
 	State                 string `json:"state"`
@@ -64,7 +68,10 @@ func (s *NodeUpgradeService) Get(ctx context.Context, id uint) (*NodeUpgradeView
 	if err != nil {
 		return nil, err
 	}
-	view := &NodeUpgradeView{}
+	view := &NodeUpgradeView{AutoUpgradeFailed: s.AutomaticUpgradeFailed(node)}
+	if view.AutoUpgradeFailed {
+		view.AutoUpgradeError = node.DaemonAutoUpgradeError
+	}
 	state, err := utils.GetGostClient(node).GetUpgradeStatus(ctx)
 	if err != nil {
 		switch status.Code(err) {
@@ -79,8 +86,13 @@ func (s *NodeUpgradeService) Get(ctx context.Context, id uint) (*NodeUpgradeView
 	}
 	view.Available = state.GetSupported()
 	view.GostVersion, view.DaemonVersion = state.GetGostVersion(), state.GetDaemonVersion()
+	view.UpgradeHelperVersion, view.SystemdVersion = state.GetUpgradeHelperVersion(), state.GetSystemdVersion()
 	view.Component, view.TargetVersion = state.GetComponent(), state.GetTargetVersion()
 	view.State, view.Error = state.GetState(), state.GetError()
+	if view.AutoUpgradeFailed && daemonAutoUpgradeRecovered(node, state) {
+		view.AutoUpgradeFailed = false
+		view.AutoUpgradeError = ""
+	}
 	if !view.Available {
 		view.Reason = "在线升级需要通过安装脚本部署的 Linux systemd 节点"
 		return view, nil
@@ -88,6 +100,16 @@ func (s *NodeUpgradeService) Get(ctx context.Context, id uint) (*NodeUpgradeView
 	view.LatestDaemonVersion = s.daemonTarget()
 	view.DaemonUpdateAvailable = nodeUpgradeAvailable(state, "daemon", view.LatestDaemonVersion)
 	return view, nil
+}
+
+func (s *NodeUpgradeService) AutomaticUpgradeFailed(node *model.GostNode) bool {
+	return node.DaemonAutoUpgradeError != "" && node.DaemonAutoUpgradeTarget == s.daemonTarget()
+}
+
+func daemonAutoUpgradeRecovered(node *model.GostNode, state *nodegrpc.NodeUpgradeStatus) bool {
+	target, current := node.DaemonAutoUpgradeTarget, state.GetDaemonVersion()
+	return target != "" && !state.GetRuntimeUpdateRequired() && !nodeUpgradeBusy(state) &&
+		(current == target || upgrade.IsNewer("daemon", target, current))
 }
 
 func (s *NodeUpgradeService) Upgrade(ctx context.Context, id uint, component string) (*nodegrpc.NodeUpgradeStatus, error) {
@@ -171,12 +193,20 @@ func (s *NodeUpgradeService) upgradeAutomatically(ctx context.Context, id uint, 
 	if err != nil || node.Status != model.NodeStatusOnline {
 		return nil
 	}
+	sameTarget := node.DaemonAutoUpgradeTarget == target
+	if sameTarget && node.DaemonAutoUpgradeError != "" {
+		return nil
+	}
 	client := utils.GetGostClient(node)
 	state, err := client.GetUpgradeStatus(ctx)
 	if err != nil || !state.GetSupported() || nodeUpgradeBusy(state) || !nodeUpgradeAvailable(state, "daemon", target) {
 		return nil
 	}
 	current := state.GetDaemonVersion()
+	if sameTarget && state.GetComponent() == "daemon" && state.GetTargetVersion() == target && state.GetState() == "failed" {
+		s.recordAutomaticWorkerFailure(node, current, target, state.GetError())
+		return nil
+	}
 	state, err = s.runAutomaticUpgrade(ctx, node, client, current, target, false)
 	if err != nil || current == target || state.GetState() != "succeeded" ||
 		state.GetDaemonVersion() != target || !state.GetRuntimeUpdateRequired() {
@@ -220,9 +250,11 @@ func (s *NodeUpgradeService) runAutomaticUpgrade(ctx context.Context, node *mode
 		switch status.Code(err) {
 		case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled:
 			// The node may already have launched the worker before its reply was lost.
+			s.storeAutomaticUpgradeStatus(node.ID, target, "")
 			s.recordAutomaticUpgrade(node, current, target, "结果待确认："+err.Error())
 			return nil, err
 		}
+		s.storeAutomaticUpgradeStatus(node.ID, target, err.Error())
 		s.recordAutomaticUpgrade(node, current, target, "启动失败："+err.Error())
 		logger.Warnf("启动节点 %d 的 yagp-daemon 自动升级失败: %v", node.ID, err)
 		return nil, nil
@@ -231,6 +263,7 @@ func (s *NodeUpgradeService) runAutomaticUpgrade(ctx context.Context, node *mode
 	if nodeUpgradeBusy(state) {
 		state, err = waitForNodeUpgrade(ctx, client, state.GetComponent(), state.GetTargetVersion(), followup)
 		if err != nil {
+			s.storeAutomaticUpgradeStatus(node.ID, target, "")
 			s.recordAutomaticUpgrade(node, current, target, "结果待确认："+err.Error())
 			return nil, err
 		}
@@ -238,15 +271,32 @@ func (s *NodeUpgradeService) runAutomaticUpgrade(ctx context.Context, node *mode
 	if state.GetState() == "succeeded" {
 		if state.GetDaemonVersion() != target {
 			err := fmt.Errorf("节点仍报告运行版本 %q，期望 %q", state.GetDaemonVersion(), target)
+			s.storeAutomaticUpgradeStatus(node.ID, target, "")
 			s.recordAutomaticUpgrade(node, current, target, "结果待确认："+err.Error())
 			return nil, err
 		}
 		s.recordAutomaticUpgrade(node, current, target, "成功")
 	} else if state.GetState() == "failed" {
-		s.recordAutomaticUpgrade(node, current, target, "失败："+state.GetError())
-		logger.Warnf("节点 %d 的 yagp-daemon 自动升级失败: %s", node.ID, state.GetError())
+		s.recordAutomaticWorkerFailure(node, current, target, state.GetError())
 	}
 	return state, nil
+}
+
+func (s *NodeUpgradeService) recordAutomaticWorkerFailure(node *model.GostNode, current, target, reason string) {
+	if reason == "" {
+		reason = "节点未报告失败原因"
+	}
+	s.storeAutomaticUpgradeStatus(node.ID, target, reason)
+	s.recordAutomaticUpgrade(node, current, target, "失败："+reason)
+	logger.Warnf("节点 %d 的 yagp-daemon 自动升级失败: %s", node.ID, reason)
+}
+
+func (s *NodeUpgradeService) storeAutomaticUpgradeStatus(id uint, target, reason string) {
+	if err := s.db.Model(&model.GostNode{}).Where("id = ?", id).UpdateColumns(map[string]any{
+		"daemon_auto_upgrade_target": target, "daemon_auto_upgrade_error": reason,
+	}).Error; err != nil {
+		logger.Errorf("保存节点 %d 的自动升级状态失败: %v", id, err)
+	}
 }
 
 func runtimeMigrationPending(state *nodegrpc.NodeUpgradeStatus, target string) bool {

@@ -80,6 +80,9 @@ type GostNode struct {
 	GostVersion           string     `gorm:"size:64;not null;default:''" json:"gost_version"`
 	GostVersionCheckedAt  *time.Time `json:"-"`
 	DaemonUpgradeRequired bool       `gorm:"not null;default:false" json:"-"`
+	// A target with an empty error is an automatic attempt awaiting confirmation.
+	DaemonAutoUpgradeTarget string `gorm:"size:64;not null;default:''" json:"-"`
+	DaemonAutoUpgradeError  string `gorm:"type:text" json:"-"`
 
 	// Existing supplemental addresses remain available to Gost source allowlists.
 	ManualAddresses []string             `gorm:"serializer:json;type:text" json:"manual_addresses,omitempty"`

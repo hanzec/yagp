@@ -94,6 +94,8 @@ message NodeUpgradeStatus {
   string state = 6;
   string error = 7;
   bool runtime_update_required = 8;
+  string upgrade_helper_version = 9;
+  string systemd_version = 10;
 }
 
 message ReportRequest {
