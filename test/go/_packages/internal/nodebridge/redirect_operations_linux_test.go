@@ -1,6 +1,7 @@
 package nodebridge
 
 import (
+	"fmt"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -103,16 +104,56 @@ esac
 		t.Fatalf("preparing second ingress returned %v", err)
 	}
 
+	const foreignTable = `{"nftables":[{"table":{"family":"inet","name":"yagp_redirect_42","comment":"unmanaged"}}]}`
+	if err := os.WriteFile(live, []byte(foreignTable), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []nodegrpc.TransparentRedirectAction{apply, remove} {
+		req.Action = action
+		if _, err := control.ConfigureTransparentRedirect(ctx, req); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("%s with an unmanaged table returned %v", action, err)
+		}
+	}
+	if _, err := os.Stat(applied); !os.IsNotExist(err) {
+		t.Fatalf("an unmanaged table reached nft apply: %v", err)
+	}
+	if saved, err := readRedirectState(path); err != nil || !saved.sameRules(state) || saved.Revision != state.Revision {
+		t.Fatalf("unmanaged table changed the saved policy: %+v, %v", saved, err)
+	}
+
+	stale := state
+	stale.Version, stale.Revision = 2, 1
+	if err := os.WriteFile(live, []byte(`{"nftables":[`+managedRedirectTestRules(stale)+`]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	req.Action = apply
+	reply, err = control.ConfigureTransparentRedirect(ctx, req)
+	if err != nil || !reply.GetActive() {
+		t.Fatalf("reapplying over a stale managed table returned %v, %v", reply, err)
+	}
+	repaired, err := readRedirectState(path)
+	if err != nil || !repaired.sameRules(state) || repaired.Revision != state.Revision+1 {
+		t.Fatalf("repaired state = %+v, %v", repaired, err)
+	}
+	const clearTable = "add table inet yagp_redirect_42\ndelete table inet yagp_redirect_42\n"
+	batch, err = os.ReadFile(applied)
+	if err != nil || !strings.HasPrefix(string(batch), clearTable) ||
+		!strings.Contains(string(batch), redirectTableComment(repaired.Version, repaired.Revision)) ||
+		!strings.Contains(string(batch), "203.0.113.9") {
+		t.Fatalf("stale replacement batch = %s, %v", batch, err)
+	}
+
+	// The fixture still reports a stale policy, so removal must recover from the mismatch too.
 	req.Action = remove
 	if _, err := control.ConfigureTransparentRedirect(ctx, req); err != nil {
 		t.Fatal(err)
 	}
 	batch, err = os.ReadFile(applied)
-	if err != nil || string(batch) != "add table inet yagp_redirect_42\ndelete table inet yagp_redirect_42\n" {
+	if err != nil || string(batch) != clearTable {
 		t.Fatalf("removal batch = %s, %v", batch, err)
 	}
 	state, err = readRedirectState(path)
-	if err != nil || state.Owner != "" || state.Revision != 3 {
+	if err != nil || state.Owner != "" || state.Revision != repaired.Revision+1 {
 		t.Fatalf("removed state = %+v, %v", state, err)
 	}
 	req.Action = apply
@@ -128,15 +169,18 @@ esac
 func TestRemoveLegacyTransparentRedirectUsesTableCommentOmittedFromJSON(t *testing.T) {
 	const expected = "yagp redirect version 1 revision 1"
 	for _, tc := range []struct {
-		name      string
-		table     string
-		comment   string
-		lookupErr string
-		wantOK    bool
+		name         string
+		table        string
+		comment      string
+		lookupErr    string
+		newerVersion bool
+		wantOK       bool
 	}{
 		{name: "matching table comment", table: "yagp_redirect_4", comment: "\tcomment \"" + expected + "\"\n", wantOK: true},
 		{name: "absent comment", table: "yagp_redirect_4"},
-		{name: "different revision", table: "yagp_redirect_4", comment: "\tcomment \"yagp redirect version 1 revision 2\"\n"},
+		{name: "different revision", table: "yagp_redirect_4", comment: "\tcomment \"yagp redirect version 1 revision 2\"\n", wantOK: true},
+		{name: "older live version", table: "yagp_redirect_4", comment: "\tcomment \"" + expected + "\"\n", newerVersion: true, wantOK: true},
+		{name: "foreign table comment", table: "yagp_redirect_4", comment: "\tcomment \"unmanaged\"\n"},
 		{name: "nested rule comment", table: "yagp_redirect_4", comment: "\tchain output {\n\t\tcomment \"" + expected + "\"\n\t}\n"},
 		{name: "different table", table: "outside", comment: "\tcomment \"" + expected + "\"\n"},
 		{name: "text lookup fails", table: "yagp_redirect_4", lookupErr: "No such file or directory"},
@@ -165,7 +209,11 @@ esac
 			writeUpgradeFixture(t, filepath.Join(dir, "nft"), program)
 			control := &controlServer{config: Config{NodeID: 4, ConfigFile: filepath.Join(dir, "node.yaml")}}
 			path := redirectStatePath(control.config)
-			const previous = `{"version":1,"revision":1,"owner":"rule-4","port":12345,"mark":1493172224}`
+			var savedVersion uint32 = 1
+			if tc.newerVersion {
+				savedVersion = redirectRulesVersion
+			}
+			previous := fmt.Sprintf(`{"version":%d,"revision":1,"owner":"rule-4","port":12345,"mark":1493172224}`, savedVersion)
 			if err := os.WriteFile(path, []byte(previous), 0600); err != nil {
 				t.Fatal(err)
 			}

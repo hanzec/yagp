@@ -30,7 +30,18 @@ import (
 // Bump this when the generated rules change. Revisions also track node-specific changes.
 const redirectRulesVersion uint32 = 3
 
-var redirectOwnerName = regexp.MustCompile(`^rule-[1-9][0-9]{0,19}$`)
+var (
+	redirectOwnerName = regexp.MustCompile(`^rule-[1-9][0-9]{0,19}$`)
+	redirectMarker    = regexp.MustCompile(`^yagp redirect version [0-9]+ revision [0-9]+$`)
+)
+
+type redirectTableStatus uint8
+
+const (
+	redirectTableMissing redirectTableStatus = iota
+	redirectTableCurrent
+	redirectTableStale
+)
 
 type redirectState struct {
 	Version       uint32       `json:"version"`
@@ -90,7 +101,7 @@ func (s *controlServer) ConfigureTransparentRedirect(ctx context.Context, req *n
 	if err != nil {
 		return nil, err
 	}
-	live, err := inspectRedirectTable(ctx, nft, ruleset, table, current, action != remove)
+	tableStatus, err := inspectRedirectTable(ctx, nft, ruleset, table, current, action != remove)
 	if err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
 	}
@@ -109,15 +120,15 @@ func (s *controlServer) ConfigureTransparentRedirect(ctx context.Context, req *n
 	if req.GetMark() != next.Mark || req.GetDockerAddress() != redirectAddress(next.DockerAddress) {
 		return nil, status.Error(codes.FailedPrecondition, "transparent redirect plan changed; retry tunnel start")
 	}
-	if current.sameRules(next) {
-		if !live {
+	if tableStatus != redirectTableStale && current.sameRules(next) {
+		if tableStatus == redirectTableMissing {
 			if err := applyRedirectBatch(ctx, nft, current.batch(table)); err != nil {
 				return nil, err
 			}
 		}
 		return current.reply(true), nil
 	}
-	if live && current.samePolicy(next) {
+	if tableStatus == redirectTableCurrent && current.samePolicy(next) {
 		err = writeDockerBridgeState(ctx, path, table, current, next)
 	} else {
 		err = writeRedirectState(ctx, nft, path, table, current, next)
@@ -293,17 +304,17 @@ func redirectRuleset(ctx context.Context) (string, []byte, error) {
 	return nft, ruleset, nil
 }
 
-func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table string, current redirectState, checkManual bool) (bool, error) {
+func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table string, current redirectState, checkManual bool) (redirectTableStatus, error) {
 	var listing struct {
 		Objects []nftObject `json:"nftables"`
 	}
 	if err := json.Unmarshal(ruleset, &listing); err != nil {
-		return false, err
+		return redirectTableMissing, err
 	}
 	mismatch := fmt.Sprintf("existing table inet %s does not match the saved transparent redirect revision", table)
 	expectedComment := redirectTableComment(current.Version, current.Revision)
-	var foundTable, marked, foundOutputJump bool
-	var outputComment string
+	var foundTable, foundOutputJump bool
+	var tableComment, outputComment string
 	var manualRedirect error
 	for _, object := range listing.Objects {
 		if raw := object["metainfo"]; raw != nil {
@@ -321,17 +332,14 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 				Comment string `json:"comment"`
 			}
 			if err := json.Unmarshal(raw, &entry); err != nil {
-				return false, err
+				return redirectTableMissing, err
 			}
 			if entry.Family == "inet" && entry.Name == table {
 				if current.Owner == "" {
-					return false, fmt.Errorf("%s: no active owner in saved state (version %d revision %d)", mismatch, current.Version, current.Revision)
-				}
-				if entry.Comment != "" && entry.Comment != expectedComment {
-					return false, fmt.Errorf("%s: expected %q, found table comment %q in nft JSON", mismatch, expectedComment, entry.Comment)
+					return redirectTableMissing, fmt.Errorf("%s: no active owner in saved state (version %d revision %d)", mismatch, current.Version, current.Revision)
 				}
 				foundTable = true
-				marked = marked || entry.Comment == expectedComment
+				tableComment = entry.Comment
 			}
 		}
 		if object["rule"] == nil {
@@ -345,23 +353,22 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 			Expr    []nftObject `json:"expr"`
 		}
 		if err := json.Unmarshal(object["rule"], &rule); err != nil {
-			return false, err
+			return redirectTableMissing, err
 		}
-		if !marked && rule.Family == "inet" && rule.Table == table && rule.Chain == "output" {
+		if tableComment == "" && outputComment != expectedComment && rule.Family == "inet" && rule.Table == table && rule.Chain == "output" {
 			for _, expr := range rule.Expr {
 				if raw := expr["jump"]; raw != nil {
 					var jump struct {
 						Target string `json:"target"`
 					}
 					if err := json.Unmarshal(raw, &jump); err != nil {
-						return false, err
+						return redirectTableMissing, err
 					}
 					if jump.Target == "proxy_output" {
 						foundOutputJump = true
-						if outputComment == "" {
+						if outputComment == "" || rule.Comment == expectedComment {
 							outputComment = rule.Comment
 						}
-						marked = rule.Comment == expectedComment
 						break
 					}
 				}
@@ -376,28 +383,36 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 			}
 		}
 	}
-	if foundTable && !marked {
-		switch {
-		case outputComment != "":
-			return false, fmt.Errorf("%s: expected %q, found comment %q on output jump to proxy_output in nft JSON", mismatch, expectedComment, outputComment)
-		case foundOutputJump && current.Version == 1:
-			// nft 1.0.4 omits table comments from JSON. v1 stores the marker only on the table.
-			text, err := nftOutput(ctx, nft, nil, "-nn", "list", "table", "inet", table)
-			if err != nil {
-				return false, fmt.Errorf("%s: expected %q, read table comment in nft text: %w", mismatch, expectedComment, err)
-			}
-			header := fmt.Sprintf("table inet %s {\n\tcomment %q\n", table, expectedComment)
-			if strings.HasPrefix(string(text), header) {
-				return true, manualRedirect
-			}
-			return false, fmt.Errorf("%s: expected %q, no matching table comment in nft text", mismatch, expectedComment)
-		case foundOutputJump:
-			return false, fmt.Errorf("%s: expected %q, missing comment on output jump to proxy_output and on the table in nft JSON", mismatch, expectedComment)
-		default:
-			return false, fmt.Errorf("%s: expected %q, missing table comment and output jump to proxy_output in nft JSON", mismatch, expectedComment)
-		}
+	if !foundTable {
+		return redirectTableMissing, manualRedirect
 	}
-	return foundTable, manualRedirect
+	comment := tableComment
+	detail := "missing table comment and output jump to proxy_output in nft JSON"
+	switch {
+	case tableComment != "":
+		detail = fmt.Sprintf("found table comment %q in nft JSON", tableComment)
+	case outputComment != "":
+		comment = outputComment
+		detail = fmt.Sprintf("found comment %q on output jump to proxy_output in nft JSON", outputComment)
+	case foundOutputJump:
+		// nft 1.0.4 omits table comments from JSON. v1 stores the marker only on the table.
+		text, err := nftOutput(ctx, nft, nil, "-nn", "list", "table", "inet", table)
+		if err != nil {
+			return redirectTableMissing, fmt.Errorf("%s: expected %q, missing comment on output jump to proxy_output in nft JSON; read table comment in nft text: %w", mismatch, expectedComment, err)
+		}
+		if header, ok := strings.CutPrefix(string(text), fmt.Sprintf("table inet %s {\n\tcomment ", table)); ok {
+			line, _, _ := strings.Cut(header, "\n")
+			comment, _ = strconv.Unquote(line)
+		}
+		detail = fmt.Sprintf("missing comment on output jump to proxy_output in nft JSON; found table comment %q in nft text", comment)
+	}
+	if comment == expectedComment {
+		return redirectTableCurrent, manualRedirect
+	}
+	if redirectMarker.MatchString(comment) {
+		return redirectTableStale, manualRedirect
+	}
+	return redirectTableMissing, fmt.Errorf("%s: expected %q, %s", mismatch, expectedComment, detail)
 }
 
 func writeRedirectState(ctx context.Context, nft, path, table string, current, next redirectState) error {
@@ -498,30 +513,31 @@ func (s *controlServer) restoreTransparentRedirect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	live, err := inspectRedirectTable(ctx, nft, ruleset, table, current, true)
+	tableStatus, err := inspectRedirectTable(ctx, nft, ruleset, table, current, true)
+	managed := tableStatus != redirectTableMissing
 	if err != nil {
-		return suspendRedirectOnConflict(ctx, nft, table, live, fmt.Errorf("check nftables against saved state %q: %w", path, err))
+		return suspendRedirectOnConflict(ctx, nft, table, managed, fmt.Errorf("check nftables against saved state %q: %w", path, err))
 	}
 	mark, err := selectRedirectMark(ruleset, table, current.Mark)
 	if err != nil {
-		return suspendRedirectOnConflict(ctx, nft, table, live, err)
+		return suspendRedirectOnConflict(ctx, nft, table, managed, err)
 	}
 	if mark != current.Mark {
 		conflict := errors.New("the saved transparent redirect mark overlaps existing nftables rules; restart the tunnel to select a new mark")
-		return suspendRedirectOnConflict(ctx, nft, table, live, conflict)
+		return suspendRedirectOnConflict(ctx, nft, table, managed, conflict)
 	}
 	next := current
 	next.Version, next.Revision = redirectRulesVersion, current.Revision+1
 	if err := next.detectDocker(ctx, false, dockerSocketPath); err != nil {
 		return err
 	}
-	if current.sameRules(next) {
-		if live {
+	if tableStatus != redirectTableStale && current.sameRules(next) {
+		if tableStatus == redirectTableCurrent {
 			return nil
 		}
 		return applyRedirectBatch(ctx, nft, current.batch(table))
 	}
-	if live && current.samePolicy(next) {
+	if tableStatus == redirectTableCurrent && current.samePolicy(next) {
 		return writeDockerBridgeState(ctx, path, table, current, next)
 	}
 	return writeRedirectState(ctx, nft, path, table, current, next)

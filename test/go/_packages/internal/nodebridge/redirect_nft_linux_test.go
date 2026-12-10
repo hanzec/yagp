@@ -53,8 +53,8 @@ if "$1" list table inet %s >/dev/null 2>&1; then exit 1; fi
 		t.Fatalf("apply and remove rules in isolated network namespace: %v\n%s", err, output)
 	}
 	state := redirectState{Version: redirectRulesVersion, Revision: 2, Owner: "rule-5"}
-	if live, err := inspectRedirectTable(t.Context(), nft, output, table, state, true); err != nil || !live {
-		t.Fatalf("inspect isolated redirect table = %t, %v:\n%s", live, err, output)
+	if tableStatus, err := inspectRedirectTable(t.Context(), nft, output, table, state, true); err != nil || tableStatus != redirectTableCurrent {
+		t.Fatalf("inspect isolated redirect table = %v, %v:\n%s", tableStatus, err, output)
 	}
 	if !bytes.Contains(output, []byte(`"dnat"`)) || !bytes.Contains(output, []byte("172.17.0.1")) {
 		t.Fatalf("isolated nftables table did not contain the expected Docker NAT rules:\n%s", output)
