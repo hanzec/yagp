@@ -163,10 +163,7 @@ func TestTransparentTunnelStopReportsRevisionConflict(t *testing.T) {
 	f.entryNode.removeErr = status.Error(codes.FailedPrecondition, "existing table inet yagp_redirect_4 does not match the saved transparent redirect revision")
 	f.entryNode.mu.Unlock()
 
-	err := f.stop()
-	if err == nil || !strings.Contains(err.Error(), "当前 nftables 规则与保存的透明分流版本不一致") {
-		t.Fatalf("stop error = %v, want transparent redirect revision conflict", err)
-	}
+	requireServiceError(t, f.stop(), bizerrors.ErrTunnelRedirectRevision)
 	current, err := f.service.GetByID(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	active, _, _ := f.entryNode.redirectStatus()
