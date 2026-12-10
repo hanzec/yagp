@@ -110,6 +110,16 @@ esac
 	if _, err := os.Stat(filepath.Join(bin, "applied")); !os.IsNotExist(err) {
 		t.Fatalf("current live rules were reapplied: %v", err)
 	}
+	install(`{"nftables":[{"metainfo":{"version":"1.0.6"}},` + redirectTestTable + `]}`)
+	err = control.restoreTransparentRedirect(t.Context())
+	for _, detail := range []string{path, `nft "1.0.6"`, redirectTableComment(upgraded.Version, upgraded.Revision), "missing table comment and output jump to proxy_output"} {
+		if err == nil || !strings.Contains(err.Error(), detail) {
+			t.Fatalf("restore error %v is missing %q", err, detail)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(bin, "applied")); !os.IsNotExist(err) {
+		t.Fatalf("restore touched a table with no matching marker: %v", err)
+	}
 	install(`{"nftables":[]}`)
 	if err := control.restoreTransparentRedirect(t.Context()); err != nil {
 		t.Fatal(err)
@@ -301,8 +311,13 @@ func TestInspectRedirectTablePreservesUnmanagedRules(t *testing.T) {
 	const table = "yagp_redirect_42"
 	previous := redirectState{Version: 1, Revision: 3, Owner: "rule-5"}
 	foreign := `{"nftables":[{"table":{"family":"inet","name":"yagp_redirect_42","comment":"unmanaged"}}]}`
-	if live, err := inspectRedirectTable([]byte(foreign), table, previous, true); live || err == nil {
+	if live, err := inspectRedirectTable([]byte(foreign), table, previous, true); live || err == nil ||
+		!strings.Contains(err.Error(), `expected "yagp redirect version 1 revision 3", found table comment "unmanaged"`) {
 		t.Fatalf("unmanaged table = %t, %v", live, err)
+	}
+	if live, err := inspectRedirectTable([]byte(foreign), table, redirectState{}, true); live || err == nil ||
+		!strings.Contains(err.Error(), "no active owner in saved state") {
+		t.Fatalf("table without a saved owner = %t, %v", live, err)
 	}
 	const manual = `{"nftables":[{"rule":{"family":"inet","table":"gost","chain":"proxy_tcp","expr":[{"redirect":{"port":12345}}]}}]}`
 	if live, err := inspectRedirectTable([]byte(manual), table, redirectState{}, true); live || err == nil {
@@ -324,22 +339,30 @@ func TestInspectRedirectTableChecksRuleMarker(t *testing.T) {
 	marker := redirectTableComment(state.Version, state.Revision)
 	wrongRevision := redirectTableComment(state.Version, state.Revision+1)
 	tests := []struct {
-		name string
-		live string
-		want bool
+		name   string
+		live   string
+		detail string
 	}{
-		{"matching output jump", managedRedirectTestRules(state), true},
-		{"unmarked table", redirectTestTable, false},
-		{"wrong revision", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "output", wrongRevision, "proxy_output"), false},
-		{"different chain", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "prerouting", marker, "proxy_output"), false},
-		{"different target", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "output", marker, "proxy_docker"), false},
-		{"different table", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, "elsewhere", "output", marker, "proxy_output"), false},
+		{"matching output jump", managedRedirectTestRules(state), ""},
+		{"unmarked table", redirectTestTable, "missing table comment and output jump to proxy_output"},
+		{"unmarked jump", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "output", "", "proxy_output"), "missing comment on output jump to proxy_output"},
+		{"wrong revision", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "output", wrongRevision, "proxy_output"), fmt.Sprintf("found comment %q on output jump to proxy_output", wrongRevision)},
+		{"different chain", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "prerouting", marker, "proxy_output"), "missing table comment and output jump to proxy_output"},
+		{"different target", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "output", marker, "proxy_docker"), "missing table comment and output jump to proxy_output"},
+		{"different table", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, "elsewhere", "output", marker, "proxy_output"), "missing table comment and output jump to proxy_output"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			ruleset := []byte(`{"nftables":[` + test.live + `]}`)
-			if live, err := inspectRedirectTable(ruleset, table, state, true); live != test.want || (err == nil) != test.want {
-				t.Fatalf("live = %t, error = %v; want ownership %t", live, err, test.want)
+			live, err := inspectRedirectTable(ruleset, table, state, true)
+			if test.detail == "" {
+				if !live || err != nil {
+					t.Fatalf("matching marker has ownership %t, error %v", live, err)
+				}
+				return
+			}
+			if live || err == nil || !strings.Contains(err.Error(), marker) || !strings.Contains(err.Error(), test.detail) {
+				t.Fatalf("live = %t, error = %v; want rejection with detail %q", live, err, test.detail)
 			}
 		})
 	}
