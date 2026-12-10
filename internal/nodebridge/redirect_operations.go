@@ -299,10 +299,20 @@ func inspectRedirectTable(ruleset []byte, table string, current redirectState, c
 	if err := json.Unmarshal(ruleset, &listing); err != nil {
 		return false, err
 	}
+	mismatch := fmt.Sprintf("existing table inet %s does not match the saved transparent redirect revision", table)
 	expectedComment := redirectTableComment(current.Version, current.Revision)
-	var foundTable, marked bool
+	var foundTable, marked, foundOutputJump bool
+	var outputComment string
 	var manualRedirect error
 	for _, object := range listing.Objects {
+		if raw := object["metainfo"]; raw != nil {
+			var info struct {
+				Version string `json:"version"`
+			}
+			if json.Unmarshal(raw, &info) == nil && info.Version != "" {
+				mismatch += fmt.Sprintf(" (nft %q)", info.Version)
+			}
+		}
 		if raw := object["table"]; raw != nil {
 			var entry struct {
 				Family  string `json:"family"`
@@ -313,8 +323,11 @@ func inspectRedirectTable(ruleset []byte, table string, current redirectState, c
 				return false, err
 			}
 			if entry.Family == "inet" && entry.Name == table {
-				if current.Owner == "" || entry.Comment != "" && entry.Comment != expectedComment {
-					return false, fmt.Errorf("existing table inet %s does not match the saved transparent redirect revision", table)
+				if current.Owner == "" {
+					return false, fmt.Errorf("%s: no active owner in saved state (version %d revision %d)", mismatch, current.Version, current.Revision)
+				}
+				if entry.Comment != "" && entry.Comment != expectedComment {
+					return false, fmt.Errorf("%s: expected %q, found table comment %q in nft JSON", mismatch, expectedComment, entry.Comment)
 				}
 				foundTable = true
 				marked = marked || entry.Comment == expectedComment
@@ -333,7 +346,7 @@ func inspectRedirectTable(ruleset []byte, table string, current redirectState, c
 		if err := json.Unmarshal(object["rule"], &rule); err != nil {
 			return false, err
 		}
-		if rule.Family == "inet" && rule.Table == table && rule.Chain == "output" && rule.Comment == expectedComment {
+		if !marked && rule.Family == "inet" && rule.Table == table && rule.Chain == "output" {
 			for _, expr := range rule.Expr {
 				if raw := expr["jump"]; raw != nil {
 					var jump struct {
@@ -342,7 +355,14 @@ func inspectRedirectTable(ruleset []byte, table string, current redirectState, c
 					if err := json.Unmarshal(raw, &jump); err != nil {
 						return false, err
 					}
-					marked = marked || jump.Target == "proxy_output"
+					if jump.Target == "proxy_output" {
+						foundOutputJump = true
+						if outputComment == "" {
+							outputComment = rule.Comment
+						}
+						marked = rule.Comment == expectedComment
+						break
+					}
 				}
 			}
 		}
@@ -356,7 +376,14 @@ func inspectRedirectTable(ruleset []byte, table string, current redirectState, c
 		}
 	}
 	if foundTable && !marked {
-		return false, fmt.Errorf("existing table inet %s does not match the saved transparent redirect revision", table)
+		switch {
+		case outputComment != "":
+			return false, fmt.Errorf("%s: expected %q, found comment %q on output jump to proxy_output in nft JSON", mismatch, expectedComment, outputComment)
+		case foundOutputJump:
+			return false, fmt.Errorf("%s: expected %q, missing comment on output jump to proxy_output and on the table in nft JSON", mismatch, expectedComment)
+		default:
+			return false, fmt.Errorf("%s: expected %q, missing table comment and output jump to proxy_output in nft JSON", mismatch, expectedComment)
+		}
 	}
 	return foundTable, manualRedirect
 }
@@ -461,7 +488,7 @@ func (s *controlServer) restoreTransparentRedirect(ctx context.Context) error {
 	}
 	live, err := inspectRedirectTable(ruleset, table, current, true)
 	if err != nil {
-		return suspendRedirectOnConflict(ctx, nft, table, live, err)
+		return suspendRedirectOnConflict(ctx, nft, table, live, fmt.Errorf("check nftables against saved state %q: %w", path, err))
 	}
 	mark, err := selectRedirectMark(ruleset, table, current.Mark)
 	if err != nil {

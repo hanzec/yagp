@@ -127,12 +127,13 @@ func writeDockerBridgeState(ctx context.Context, path, tableName string, current
 	if err != nil {
 		return redirectNftError(ctx, "read transparent redirect version", err)
 	}
-	marker := userdata.AppendString(nil, userdata.TypeComment, redirectTableComment(current.Version, current.Revision))
+	comment := redirectTableComment(current.Version, current.Revision)
+	marker := userdata.AppendString(nil, userdata.TypeComment, comment)
 	owned := slices.ContainsFunc(rules, func(rule *nftables.Rule) bool {
 		return bytes.Equal(rule.UserData, marker)
 	})
 	if !owned {
-		return fmt.Errorf("existing table inet %s does not match the saved transparent redirect revision", tableName)
+		return fmt.Errorf("update Docker bridge set: existing table inet %s does not match the saved transparent redirect revision in %q: expected rule marker %q, checked %d output rules via Netlink", tableName, path, comment, len(rules))
 	}
 
 	// Bridge membership is independent of the policy revision on the output rule.
