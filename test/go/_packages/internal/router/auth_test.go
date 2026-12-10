@@ -81,7 +81,7 @@ func TestAdminRouteBoundary(t *testing.T) {
 		{http.MethodGet, "/api/v1/nodes/1/gost/logs", "staff", http.StatusForbidden},
 		{http.MethodPost, "/api/v1/nodes/1/gost/restart", "staff", http.StatusForbidden},
 		{http.MethodGet, "/api/v1/nodes/1/upgrade", "", http.StatusUnauthorized},
-		{http.MethodPut, "/api/v1/nodes/1/upgrade", "staff", http.StatusForbidden},
+		{http.MethodPut, "/api/v1/nodes/1/upgrade", "yagp-admins", http.StatusNotFound},
 		{http.MethodPost, "/api/v1/nodes/1/upgrade/gost", "staff", http.StatusForbidden},
 		{http.MethodGet, "/api/v1/nodes/1/nft", "", http.StatusUnauthorized},
 		{http.MethodPut, "/api/v1/nodes/1/nft", "yagp-admins", http.StatusNotFound},

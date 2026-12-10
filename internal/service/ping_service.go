@@ -9,9 +9,13 @@ import (
 	"yagp/internal/utils"
 	"yagp/pkg/gost"
 	"yagp/pkg/logger"
+	"yagp/pkg/upgrade"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-const gostVersionRefreshInterval = 5 * time.Minute
+const nodeVersionRefreshInterval = 5 * time.Minute
 
 func (s *RuleSyncService) updateNodeHealth(node model.GostNode, configErr error) {
 	status := model.NodeStatusOnline
@@ -25,7 +29,7 @@ func (s *RuleSyncService) updateNodeHealth(node model.GostNode, configErr error)
 		}
 	}
 	if status == model.NodeStatusOnline {
-		s.refreshGostVersion(node, time.Now())
+		s.refreshNodeVersions(node, time.Now())
 	} else {
 		_ = s.ruleRepo.StopByNodeID(node.ID)
 		if tunnels, err := s.tunnelRepo.FindByNodeID(node.ID); err == nil && len(tunnels) > 0 {
@@ -41,15 +45,25 @@ func (s *RuleSyncService) updateNodeHealth(node model.GostNode, configErr error)
 	_ = s.nodeRepo.UpdateLastCheck(node.ID)
 }
 
-func (s *RuleSyncService) refreshGostVersion(node model.GostNode, now time.Time) {
-	if node.GostVersionCheckedAt != nil && now.Before(node.GostVersionCheckedAt.Add(gostVersionRefreshInterval)) {
+func (s *RuleSyncService) refreshNodeVersions(node model.GostNode, now time.Time) {
+	// A daemon restart can install an upgrade between two connectivity checks.
+	if last := node.GostVersionCheckedAt; last != nil && now.Before(last.Add(nodeVersionRefreshInterval)) &&
+		!last.Before(gost.NodeConnectedAt(node.ID)) {
 		return
 	}
-	// This RPC reports the installed binary version from the node.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	state, _ := utils.GetGostClient(&node).GetUpgradeStatus(ctx)
-	if err := s.nodeRepo.UpdateGostVersion(node.ID, state.GetGostVersion(), now); err != nil {
-		logger.Debugf("更新节点 %d Gost 版本失败: %v", node.ID, err)
+	state, err := utils.GetGostClient(&node).GetUpgradeStatus(ctx)
+	var daemonUpgradeRequired *bool
+	if err == nil && upgrade.ValidateTag("daemon", state.GetDaemonVersion()) {
+		required := nodeUpgradeAvailable(state, "daemon", s.panelVersion)
+		daemonUpgradeRequired = &required
+	} else if status.Code(err) == codes.Unimplemented && upgrade.ValidateTag("daemon", s.panelVersion) {
+		// The node can still serve traffic, but its daemon predates online upgrades.
+		required := true
+		daemonUpgradeRequired = &required
+	}
+	if err := s.nodeRepo.UpdateNodeVersions(node.ID, state.GetGostVersion(), daemonUpgradeRequired, now); err != nil {
+		logger.Debugf("更新节点 %d 版本状态失败: %v", node.ID, err)
 	}
 }

@@ -275,8 +275,13 @@ func (s *NodeService) List(req *dto.NodeListReq) ([]model.GostNode, int64, error
 		Conditions: make(map[string]any),
 	}
 
-	// 状态筛选
-	if req.Status != "" {
+	switch req.Status {
+	case model.NodeHealthUpgradeRequired, string(model.NodeStatusOnline):
+		opt.Conditions["status = ? AND daemon_upgrade_required = ?"] = []any{
+			model.NodeStatusOnline, req.Status == model.NodeHealthUpgradeRequired,
+		}
+	case "":
+	default:
 		opt.Conditions["status = ?"] = req.Status
 	}
 

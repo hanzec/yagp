@@ -8,7 +8,10 @@ import (
 	"time"
 
 	"yagp/internal/dto"
+	"yagp/internal/model"
+	"yagp/pkg/gost"
 	"yagp/pkg/nodegrpc"
+	"yagp/test/go/streamtest"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -51,12 +54,12 @@ func TestNodeHealthStoresInstalledGostVersion(t *testing.T) {
 	remote.mu.Lock()
 	remote.version = ""
 	remote.mu.Unlock()
-	health.refreshGostVersion(*saved, now)
+	health.refreshNodeVersions(*saved, now)
 	if calls := remote.calls.Load(); calls != 1 {
 		t.Fatalf("installed version checks = %d, want one within the refresh interval", calls)
 	}
 
-	health.refreshGostVersion(*saved, now.Add(6*time.Minute))
+	health.refreshNodeVersions(*saved, now.Add(6*time.Minute))
 	saved, err = nodes.GetByID(node.ID)
 	requireServiceError(t, err, nil)
 	if calls := remote.calls.Load(); calls != 2 || saved.GostVersion != "v3.2.7" {
@@ -66,7 +69,7 @@ func TestNodeHealthStoresInstalledGostVersion(t *testing.T) {
 	remote.mu.Lock()
 	remote.version = "v3.2.8"
 	remote.mu.Unlock()
-	health.refreshGostVersion(*saved, now.Add(12*time.Minute))
+	health.refreshNodeVersions(*saved, now.Add(12*time.Minute))
 	saved, err = nodes.GetByID(node.ID)
 	requireServiceError(t, err, nil)
 	if saved.GostVersion != "v3.2.8" {
@@ -74,18 +77,63 @@ func TestNodeHealthStoresInstalledGostVersion(t *testing.T) {
 	}
 }
 
+func TestNodeHealthRequiresDaemonUpgradeUntilVerifiedCurrent(t *testing.T) {
+	const panelVersion = "0.1.73-abcdef0"
+	db := newServiceTestDB(t)
+	legacy := &gostVersionNode{lifecycleNode: lifecycleNode{t: t}, statusError: codes.Unimplemented}
+	node := startServiceTestNode(t, legacy)
+	saveServiceFixtures(t, db, &node)
+	health := NewRuleSyncService(db)
+	health.panelVersion = panelVersion
+	nodes := NewNodeService(db, "")
+	assertHealth := func(want string) {
+		t.Helper()
+		saved, err := nodes.GetByID(node.ID)
+		requireServiceError(t, err, nil)
+		health.syncNodeRules(*saved, nil)
+		saved, err = nodes.GetByID(node.ID)
+		requireServiceError(t, err, nil)
+		if saved.Status != model.NodeStatusOnline || saved.HealthStatus() != want {
+			t.Fatalf("connectivity = %q, health = %q, want online and %q", saved.Status, saved.HealthStatus(), want)
+		}
+	}
+	reconnect := func(remote *gostVersionNode) {
+		t.Helper()
+		stream := streamtest.Open(t, nodegrpc.NewDispatcher(remote, nodegrpc.V1_Execute_FullMethodName, nodegrpc.V1_GetUpgradeStatus_FullMethodName))
+		t.Cleanup(gost.RegisterNodeStream(node.ID, node.SessionGeneration, node.Username, node.Password, stream))
+	}
+
+	assertHealth(model.NodeHealthUpgradeRequired)
+	reconnect(&gostVersionNode{lifecycleNode: lifecycleNode{t: t}})
+	assertHealth(model.NodeHealthUpgradeRequired)
+	reconnect(&gostVersionNode{lifecycleNode: lifecycleNode{t: t}, version: "v3.2.7", daemon: panelVersion})
+	assertHealth(string(model.NodeStatusOnline))
+	reconnect(&gostVersionNode{lifecycleNode: lifecycleNode{t: t}, version: "v3.2.7", daemon: "0.1.72-abcdef0"})
+	assertHealth(model.NodeHealthUpgradeRequired)
+	reconnect(&gostVersionNode{lifecycleNode: lifecycleNode{t: t}, version: "v3.2.7", daemon: panelVersion, runtimePending: true})
+	assertHealth(model.NodeHealthUpgradeRequired)
+	reconnect(&gostVersionNode{lifecycleNode: lifecycleNode{t: t}, version: "v3.2.7", daemon: panelVersion})
+	assertHealth(string(model.NodeStatusOnline))
+}
+
 type gostVersionNode struct {
 	lifecycleNode
-	version string
-	calls   atomic.Int32
+	version        string
+	daemon         string
+	runtimePending bool
+	statusError    codes.Code
+	calls          atomic.Int32
 }
 
 func (n *gostVersionNode) GetUpgradeStatus(context.Context, *emptypb.Empty) (*nodegrpc.NodeUpgradeStatus, error) {
 	n.calls.Add(1)
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.statusError != codes.OK {
+		return nil, status.Error(n.statusError, "installed version unavailable")
+	}
 	if n.version == "" {
 		return nil, status.Error(codes.Unavailable, "installed version unavailable")
 	}
-	return &nodegrpc.NodeUpgradeStatus{Supported: true, GostVersion: n.version}, nil
+	return &nodegrpc.NodeUpgradeStatus{Supported: true, GostVersion: n.version, DaemonVersion: n.daemon, RuntimeUpdateRequired: n.runtimePending}, nil
 }

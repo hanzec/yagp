@@ -2,6 +2,7 @@ package gost
 
 import (
 	"sync"
+	"time"
 
 	"yagp/pkg/nodegrpc"
 
@@ -10,10 +11,11 @@ import (
 )
 
 type nodeStream struct {
-	generation uint64
-	username   string
-	password   string
-	session    *nodegrpc.Session
+	generation  uint64
+	username    string
+	password    string
+	session     *nodegrpc.Session
+	connectedAt time.Time
 }
 
 var nodeStreams = struct {
@@ -30,7 +32,7 @@ func RegisterNodeStream(id uint, generation uint64, username, password string, s
 		nodeStreams.Unlock()
 		return nil
 	}
-	nodeStreams.byID[id] = nodeStream{generation: generation, username: username, password: password, session: session}
+	nodeStreams.byID[id] = nodeStream{generation: generation, username: username, password: password, session: session, connectedAt: time.Now()}
 	nodeStreams.Unlock()
 	if previous.session != nil {
 		previous.session.Close()
@@ -42,6 +44,13 @@ func RegisterNodeStream(id uint, generation uint64, username, password string, s
 			delete(nodeStreams.byID, id)
 		}
 	}
+}
+
+// NodeConnectedAt returns when the node's current stream was registered.
+func NodeConnectedAt(id uint) time.Time {
+	nodeStreams.Lock()
+	defer nodeStreams.Unlock()
+	return nodeStreams.byID[id].connectedAt
 }
 
 // DisconnectNode closes a session after its registration is removed or replaced.

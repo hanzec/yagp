@@ -24,7 +24,6 @@ func TestManualDaemonUpgradeValidatesStateAndSkipsReleaseLookup(t *testing.T) {
 	remote := &upgradeWorkflowNode{}
 	remote.started = make(chan string, 4)
 	node := startServiceTestNode(t, remote)
-	node.UpgradePolicy.AutoUpgradeGost = true
 	saveServiceFixtures(t, db, &node)
 	var requests atomic.Int32
 	useLocalReleaseAPI(t, func(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +37,6 @@ func TestManualDaemonUpgradeValidatesStateAndSkipsReleaseLookup(t *testing.T) {
 
 	_, err := s.Get(ctx, missingID)
 	requireServiceError(t, err, bizerrors.ErrNodeNotFound)
-	requireServiceError(t, s.SetPolicy(ctx, missingID, false), bizerrors.ErrNodeNotFound)
 	_, err = s.Upgrade(ctx, missingID, "daemon")
 	requireServiceError(t, err, bizerrors.ErrNodeNotFound)
 	_, err = s.Upgrade(ctx, node.ID, "unknown")
@@ -63,7 +61,7 @@ func TestManualDaemonUpgradeValidatesStateAndSkipsReleaseLookup(t *testing.T) {
 			if tc.reason != "" {
 				view, err := s.Get(ctx, node.ID)
 				requireServiceError(t, err, nil)
-				if view.Available || view.Reason != tc.reason || view.AutoUpgradeGost {
+				if view.Available || view.Reason != tc.reason {
 					t.Fatalf("upgrade status = %+v", view)
 				}
 			}
@@ -77,7 +75,7 @@ func TestManualDaemonUpgradeValidatesStateAndSkipsReleaseLookup(t *testing.T) {
 	remote.setStatus(&nodegrpc.NodeUpgradeStatus{Supported: true, State: "idle", GostVersion: "v3.2.7", DaemonVersion: "0.1.89-abcdef1"}, nil)
 	view, err := s.Get(ctx, node.ID)
 	requireServiceError(t, err, nil)
-	if !view.Available || view.GostVersion != "v3.2.7" || view.AutoUpgradeGost || view.GostUpdateAvailable ||
+	if !view.Available || view.GostVersion != "v3.2.7" || view.GostUpdateAvailable ||
 		view.LatestGostVersion != "" || !view.DaemonUpdateAvailable || view.LatestDaemonVersion != s.panelVersion || view.Reason != "" {
 		t.Fatalf("available upgrades = %+v", view)
 	}

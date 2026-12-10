@@ -258,11 +258,12 @@ func (h *NodeHandler) setNodeRegions(ctx context.Context, nodes ...*model.GostNo
 
 type nodeTrafficResponse struct {
 	model.GostNode
+	HealthStatus           string  `json:"health_status"`
 	CurrentPeriodUsedBytes *uint64 `json:"traffic_current_period_used_bytes"`
 }
 
 func withCurrentTrafficUsage(node model.GostNode, usage map[uint]uint64) nodeTrafficResponse {
-	result := nodeTrafficResponse{GostNode: node}
+	result := nodeTrafficResponse{GostNode: node, HealthStatus: node.HealthStatus()}
 	if bytes, ok := usage[node.ID]; ok {
 		result.CurrentPeriodUsedBytes = &bytes
 	}

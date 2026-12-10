@@ -2,9 +2,12 @@ import { CircleCheck, CircleClose, Warning } from '@element-plus/icons-vue'
 
 export const nodeStates = {
   online: { label: '在线', icon: CircleCheck, tone: 'success' },
+  upgrade_required: { label: '需要升级', icon: Warning, tone: 'warning' },
   offline: { label: '离线', icon: CircleClose },
   error: { label: '异常', icon: Warning, tone: 'danger' }
 }
+
+export const nodeHealthStatus = (node) => node.health_status ?? node.status
 
 export const trafficResetPeriods = { none: '不重置', daily: '每日重置', weekly: '每周重置', monthly: '每月重置' }
 

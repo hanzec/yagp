@@ -31,7 +31,6 @@ const (
 )
 
 type NodeUpgradeView struct {
-	model.NodeUpgradePolicy
 	Available             bool   `json:"available"`
 	Reason                string `json:"reason,omitempty"`
 	GostVersion           string `json:"gost_version"`
@@ -65,7 +64,7 @@ func (s *NodeUpgradeService) Get(ctx context.Context, id uint) (*NodeUpgradeView
 	if err != nil {
 		return nil, err
 	}
-	view := &NodeUpgradeView{NodeUpgradePolicy: model.NodeUpgradePolicy{AutoUpgradeDaemon: node.UpgradePolicy.AutoUpgradeDaemon}}
+	view := &NodeUpgradeView{}
 	state, err := utils.GetGostClient(node).GetUpgradeStatus(ctx)
 	if err != nil {
 		switch status.Code(err) {
@@ -89,17 +88,6 @@ func (s *NodeUpgradeService) Get(ctx context.Context, id uint) (*NodeUpgradeView
 	view.LatestDaemonVersion = s.daemonTarget()
 	view.DaemonUpdateAvailable = nodeUpgradeAvailable(state, "daemon", view.LatestDaemonVersion)
 	return view, nil
-}
-
-func (s *NodeUpgradeService) SetPolicy(ctx context.Context, id uint, autoUpgradeDaemon bool) error {
-	node, err := s.findNode(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.db.WithContext(ctx).Model(node).Updates(map[string]any{
-		"auto_upgrade_gost":   false,
-		"auto_upgrade_daemon": autoUpgradeDaemon,
-	}).Error
 }
 
 func (s *NodeUpgradeService) Upgrade(ctx context.Context, id uint, component string) (*nodegrpc.NodeUpgradeStatus, error) {
@@ -157,9 +145,9 @@ func (s *NodeUpgradeService) Run(ctx context.Context) {
 func (s *NodeUpgradeService) runAutomatic(ctx context.Context) {
 	var ids []uint
 	if err := s.db.WithContext(ctx).Model(&model.GostNode{}).
-		Where("status = ? AND auto_upgrade_daemon = ?", model.NodeStatusOnline, true).
+		Where("status = ?", model.NodeStatusOnline).
 		Order("id").Pluck("id", &ids).Error; err != nil {
-		logger.Warnf("查询启用自动升级的节点失败: %v", err)
+		logger.Warnf("查询在线节点以执行自动升级失败: %v", err)
 		return
 	}
 	target := s.daemonTarget()
@@ -179,9 +167,8 @@ func (s *NodeUpgradeService) runAutomatic(ctx context.Context) {
 }
 
 func (s *NodeUpgradeService) upgradeAutomatically(ctx context.Context, id uint, target string) error {
-	// An administrator can change the policy while an earlier upgrade in this pass is running.
 	node, err := s.findNode(ctx, id)
-	if err != nil || node.Status != model.NodeStatusOnline || !node.UpgradePolicy.AutoUpgradeDaemon {
+	if err != nil || node.Status != model.NodeStatusOnline {
 		return nil
 	}
 	client := utils.GetGostClient(node)
@@ -197,7 +184,7 @@ func (s *NodeUpgradeService) upgradeAutomatically(ctx context.Context, id uint, 
 	}
 	// An older worker can install the new binary without migrating the runtime layout.
 	node, err = s.findNode(ctx, id)
-	if err != nil || node.Status != model.NodeStatusOnline || !node.UpgradePolicy.AutoUpgradeDaemon {
+	if err != nil || node.Status != model.NodeStatusOnline {
 		return nil
 	}
 	state, err = client.GetUpgradeStatus(ctx)
@@ -220,7 +207,7 @@ func (s *NodeUpgradeService) runAutomaticUpgrade(ctx context.Context, node *mode
 		case <-timer.C:
 		}
 		node, statusErr := s.findNode(ctx, node.ID)
-		if statusErr != nil || node.Status != model.NodeStatusOnline || !node.UpgradePolicy.AutoUpgradeDaemon {
+		if statusErr != nil || node.Status != model.NodeStatusOnline {
 			return nil, nil
 		}
 		latest, statusErr := client.GetUpgradeStatus(ctx)

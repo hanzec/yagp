@@ -47,9 +47,7 @@
           <div class="inventory-toolbar-field">
             <label for="node-status-filter">健康状态</label>
             <el-select id="node-status-filter" v-model="searchStatus" aria-label="健康状态" placeholder="全部状态" clearable @change="handleSearch">
-              <el-option label="在线" value="online" />
-              <el-option label="离线" value="offline" />
-              <el-option label="异常" value="error" />
+              <el-option v-for="(state, status) in nodeStates" :key="status" :label="state.label" :value="status" />
             </el-select>
           </div>
           <div class="inventory-toolbar-field">
@@ -125,8 +123,8 @@
               </td>
               <td role="cell">
                 <span class="inventory-cell-label" aria-hidden="true">状态</span>
-                <span class="ops-status" :class="'is-' + (nodeStates[node.status]?.tone || 'muted')">
-                  {{ nodeStates[node.status]?.label || '未知' }}
+                <span class="ops-status" :class="'is-' + (nodeStates[nodeHealthStatus(node)]?.tone || 'muted')">
+                  {{ nodeStates[nodeHealthStatus(node)]?.label || '未知' }}
                 </span>
               </td>
               <td role="cell">
@@ -288,7 +286,7 @@ import NodeTrafficCalibration from '@/components/NodeTrafficCalibration.vue'
 import PanelDialog from '@/components/PanelDialog.vue'
 import { getNode, getNodeList, createNode, updateNode, issueNodeRegistrationToken, deleteNode, getNodeConfig } from '@/api/node'
 import { getPublicSystemConfig } from '@/api/system'
-import { formatNodeTrafficUsage, formatTime, nodeListenAddresses, nodeStates } from '@/utils/node-display'
+import { formatNodeTrafficUsage, formatTime, nodeHealthStatus, nodeListenAddresses, nodeStates } from '@/utils/node-display'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 
 const NodeUpgradeDialog = defineAsyncComponent(() => import('@/components/NodeUpgradeDialog.vue'))
@@ -334,7 +332,7 @@ const nodeMetrics = computed(() => [
   { label: '筛选结果', value: total.value, detail: '全部匹配节点', icon: Monitor },
   ...Object.entries(nodeStates).map(([status, state]) => ({
     ...state,
-    value: total.value === null ? null : nodeList.value.filter(node => node.status === status).length,
+    value: total.value === null ? null : nodeList.value.filter(node => nodeHealthStatus(node) === status).length,
     detail: '当前页'
   }))
 ])
