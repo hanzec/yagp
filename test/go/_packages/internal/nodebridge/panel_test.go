@@ -38,10 +38,13 @@ func TestPanelDialBypassesActiveTransparentRedirect(t *testing.T) {
 		t.Fatal(err)
 	}
 	dial := client.Transport.(*http.Transport).DialContext
-	assertMark := func(want int) {
+	assertMark := func(t *testing.T, address string, want int) {
 		t.Helper()
-		conn, err := dial(t.Context(), "tcp", listener.Addr().String())
+		conn, err := dial(t.Context(), "tcp", address)
 		if want != 0 && errors.Is(err, unix.EPERM) {
+			if !strings.Contains(err.Error(), "set panel socket mark") {
+				t.Fatalf("mark permission error lacks operation context: %v", err)
+			}
 			t.Skip("socket marking requires network capabilities")
 		}
 		if err != nil {
@@ -64,16 +67,61 @@ func TestPanelDialBypassesActiveTransparentRedirect(t *testing.T) {
 		}
 	}
 
-	assertMark(0)
+	address := listener.Addr().String()
+	assertMark(t, address, 0)
 	path := redirectStatePath(cfg)
 	if err := os.WriteFile(path, []byte(`{"version":3,"revision":1,"owner":"rule-5","port":12345,"mark":1234}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	assertMark(1234)
-	if err := os.Remove(path); err != nil {
+	t.Run("active IPv4", func(t *testing.T) { assertMark(t, address, 1234) })
+	t.Run("active IPv6", func(t *testing.T) {
+		listener, err := net.Listen("tcp6", "[::1]:0")
+		if errors.Is(err, unix.EAFNOSUPPORT) || errors.Is(err, unix.EADDRNOTAVAIL) {
+			t.Skipf("IPv6 loopback is unavailable: %v", err)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer listener.Close()
+		assertMark(t, listener.Addr().String(), 0)
+	})
+	if err := os.WriteFile(path, []byte(`{"version":3,"revision":2}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	assertMark(0)
+	assertMark(t, address, 0)
+	if err := os.WriteFile(path, []byte(`{`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertMark(t, address, 0)
+}
+
+func TestPanelSocketMarkErrors(t *testing.T) {
+	cfg := Config{ConfigFile: filepath.Join(t.TempDir(), "node.yaml")}
+	path := redirectStatePath(cfg)
+	if err := os.WriteFile(path, []byte(`{"version":3,"revision":1,"owner":"rule-5","port":12345,"mark":1234}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = writer.Close() })
+	t.Cleanup(func() { _ = reader.Close() })
+	raw, err := reader.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A pipe's real descriptor lets Linux reject SO_MARK regardless of process capabilities.
+	if err := bypassPanelRedirect("tcp4", raw, path); !errors.Is(err, unix.ENOTSOCK) || !strings.Contains(err.Error(), "set panel socket mark") {
+		t.Fatalf("socket option error = %v, want wrapped ENOTSOCK", err)
+	}
+	if err := reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want := raw.Control(func(uintptr) { t.Error("closed descriptor remained accessible") })
+	if err := bypassPanelRedirect("tcp4", raw, path); want == nil || !errors.Is(err, want) {
+		t.Fatalf("descriptor access error = %v, want %v", err, want)
+	}
 }
 
 func TestRefreshRetriesSamePersistedRequestAfterRestart(t *testing.T) {

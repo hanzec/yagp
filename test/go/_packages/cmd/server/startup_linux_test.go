@@ -11,12 +11,63 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"yagp/pkg/nodegrpc"
 )
+
+func TestInstallPortProbePreservesApplicationLog(t *testing.T) {
+	const childConfig = "YAGP_TEST_PORT_PROBE_CONFIG"
+	const childPort = "YAGP_TEST_PORT_PROBE_VALUE"
+	if path := os.Getenv(childConfig); path != "" {
+		flag.CommandLine = flag.NewFlagSet("yagp", flag.ExitOnError)
+		os.Args = []string{"yagp", "-c", path, "-install-port", os.Getenv(childPort)}
+		main()
+		return
+	}
+
+	for _, tc := range []struct {
+		name, port, serverConfig, want string
+		fails                          bool
+	}{
+		{name: "read current port", port: "current", serverConfig: "server:\n  port: '127.0.0.1:39100'\n", want: "127.0.0.1:39100"},
+		{name: "invalid port", port: "65536", serverConfig: "server:\n  port: '127.0.0.1:39100'\n", want: "无效的监听端口", fails: true},
+		{name: "malformed config", port: "current", serverConfig: "server: [\n", want: "加载配置失败", fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			logPath := filepath.Join(dir, "app.log")
+			const previous = "running application log\n"
+			if err := os.WriteFile(logPath, []byte(previous), 0600); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(dir, "config.yaml")
+			config := fmt.Sprintf("log:\n  output: %q\n%s", logPath, tc.serverConfig)
+			if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			args := []string{"-test.run=^TestInstallPortProbePreservesApplicationLog$"}
+			if coverage := flag.Lookup("test.gocoverdir"); coverage != nil && coverage.Value.String() != "" {
+				args = append(args, "-test.gocoverdir="+coverage.Value.String())
+			}
+			child := exec.CommandContext(ctx, os.Args[0], args...)
+			child.Dir = dir
+			child.Env = append(os.Environ(), childConfig+"="+path, childPort+"="+tc.port, "YAGP_LOG_OUTPUT=")
+			output, err := child.CombinedOutput()
+			if ctx.Err() != nil || (err != nil) != tc.fails || !strings.Contains(string(output), tc.want) {
+				t.Fatalf("install probe = %q, %v", output, err)
+			}
+			if data, err := os.ReadFile(logPath); err != nil || string(data) != previous {
+				t.Fatalf("install probe changed the application log to %q: %v", data, err)
+			}
+		})
+	}
+}
 
 func TestServerStartupAndSignalShutdown(t *testing.T) {
 	if path := os.Getenv("YAGP_TEST_SERVER_CONFIG"); path != "" {

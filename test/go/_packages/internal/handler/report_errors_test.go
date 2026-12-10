@@ -72,13 +72,14 @@ func TestNodeReportRejectsMalformedTrafficAndStorageErrors(t *testing.T) {
 			t.Fatalf("report with invalid counters %v: %v", event, err)
 		}
 	}
-	// Unmanaged and non-stats events must not prevent processing a valid sample.
+	// Unmanaged events and a late report for a removed rule can accompany a valid sample.
 	report.Observation = &observer.ObserveRequest{Events: []*observer.Event{
 		{Kind: "listener", Service: "rule-1", Type: "stats"},
 		{Kind: "service", Service: "unmanaged", Type: "stats"},
 		{Kind: "service", Service: "rule-invalid", Type: "stats"},
 		{Kind: "service", Service: "rule-0", Type: "stats"},
 		{Kind: "service", Service: "rule-1", Type: "status", Status: &observer.ServiceStatus{State: "stopped"}},
+		trafficEvent(rule.ID+1, 20, 30, 10),
 		trafficEvent(rule.ID, 3, 4, 1),
 	}}
 	if reply, err := reports.Report(ctx, report); err != nil || !reply.GetOk() {
@@ -94,6 +95,15 @@ func TestNodeReportRejectsMalformedTrafficAndStorageErrors(t *testing.T) {
 	}
 	if err := f.db.First(&node, node.ID).Error; err != nil || node.TotalBytes != 7 {
 		t.Fatalf("failed traffic report changed node counters: %+v, %v", node, err)
+	}
+	if err := f.db.Migrator().RenameTable("rules", "temporarily_unavailable_rules"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reports.Report(ctx, report); status.Code(err) != codes.Internal {
+		t.Fatalf("report while stored checkpoints are unavailable: %v", err)
+	}
+	if err := f.db.First(&node, node.ID).Error; err != nil || node.TotalBytes != 7 {
+		t.Fatalf("report without checkpoints changed node counters: %+v, %v", node, err)
 	}
 }
 

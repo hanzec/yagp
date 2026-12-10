@@ -149,6 +149,30 @@ func TestStartGeoIPLogsDownloadFailureState(t *testing.T) {
 	}
 }
 
+func TestStartGeoIPLogsCancellationDuringShutdown(t *testing.T) {
+	logPath := geoIPStartupLog(t)
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "country.mmdb")
+	db := startGeoIP(ctx, path, server.URL)
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("GeoIP download did not start")
+	}
+	cancel()
+	logs := waitGeoIPStartupLog(t, logPath, "GeoIP 数据库后台下载已取消")
+	if strings.Contains(logs, "GeoIP 数据库下载更新失败") || db.Ready() {
+		t.Fatalf("GeoIP reported a failed or completed download after shutdown: %s", logs)
+	}
+}
+
 func geoIPStartupLog(t *testing.T) string {
 	t.Helper()
 	logFile, err := os.CreateTemp(t.TempDir(), "startup-*.log")

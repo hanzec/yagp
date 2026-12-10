@@ -67,18 +67,25 @@ func TestRestoreTransparentRedirectChecksAndUpgradesVersion(t *testing.T) {
 
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
+	if err := control.restoreTransparentRedirect(t.Context()); status.Code(err) != codes.Unimplemented {
+		t.Fatalf("restore without nft returned %v", err)
+	}
 	t.Setenv("YAGP_TEST_NFT_APPLIED", filepath.Join(bin, "applied"))
 	t.Setenv("YAGP_TEST_NFT_LIVE", filepath.Join(bin, "live"))
+	legacyMarker := redirectTableComment(initial.Version, initial.Revision)
+	t.Setenv("YAGP_TEST_NFT_LEGACY_TABLE", fmt.Sprintf("table inet yagp_redirect_42 {\n\tcomment %q\n}\n", legacyMarker))
 	install := func(ruleset string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(bin, "live"), []byte(ruleset), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	install(fmt.Sprintf(`{"nftables":[{"table":{"family":"inet","name":"yagp_redirect_42","comment":%q}}]}`, redirectTableComment(initial.Version, initial.Revision)))
+	legacyRules := redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, "yagp_redirect_42", "output", "", "proxy_output")
+	install(`{"nftables":[` + legacyRules + `]}`)
 	const nft = `#!/bin/sh
 case "$1" in
   -j) /bin/cat "$YAGP_TEST_NFT_LIVE" ;;
+  -nn) [ "$*" = '-nn list table inet yagp_redirect_42' ] || exit 1; printf '%s' "$YAGP_TEST_NFT_LEGACY_TABLE" ;;
   -c) /bin/cat >/dev/null ;;
   -f) /bin/cat >"$YAGP_TEST_NFT_APPLIED" ;;
   *) exit 1 ;;
@@ -326,7 +333,12 @@ func TestInspectRedirectTablePreservesUnmanagedRules(t *testing.T) {
 	if live, err := inspectRedirectTable(t.Context(), "", []byte(manual), table, previous, false); live || err != nil {
 		t.Fatalf("managed removal with a foreign rule = %t, %v", live, err)
 	}
-	for _, invalid := range []string{`{`, `{"nftables":[{"table":"not an object"}]}`, `{"nftables":[{"rule":"not an object"}]}`} {
+	for _, invalid := range []string{
+		`{`,
+		`{"nftables":[{"table":"not an object"}]}`,
+		`{"nftables":[{"rule":"not an object"}]}`,
+		`{"nftables":[{"table":{"family":"inet","name":"yagp_redirect_42"}},{"rule":{"family":"inet","table":"yagp_redirect_42","chain":"output","expr":[{"jump":"not an object"}]}}]}`,
+	} {
 		if live, err := inspectRedirectTable(t.Context(), "", []byte(invalid), table, previous, true); live || err == nil {
 			t.Fatalf("invalid nft listing %s = %t, %v", invalid, live, err)
 		}
@@ -343,6 +355,7 @@ func TestInspectRedirectTableChecksRuleMarker(t *testing.T) {
 		live   string
 		detail string
 	}{
+		{"matching table comment", fmt.Sprintf(`{"table":{"family":"inet","name":%q,"comment":%q}}`, table, marker), ""},
 		{"matching output jump", managedRedirectTestRules(state), ""},
 		{"unmarked table", redirectTestTable, "missing table comment and output jump to proxy_output"},
 		{"unmarked jump", redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, table, "output", "", "proxy_output"), "missing comment on output jump to proxy_output"},

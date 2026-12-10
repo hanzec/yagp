@@ -121,6 +121,15 @@ func TestSQLiteTrafficReportWaitsForConcurrentWriter(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	report := service.NewObserverService(db)
+
+	cancelledCtx, cancelReport := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancelReport()
+	if err := report.RecordTraffic(cancelledCtx, node.ID, []service.TrafficSample{{
+		RuleID: rule.ID, ObserverCounters: model.ObserverCounters{InputBytes: 100},
+	}}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("traffic report waiting on the writer after its deadline = %v", err)
+	}
+
 	started := make(chan struct{})
 	result := make(chan error, 1)
 	go func() {
@@ -210,6 +219,10 @@ func TestServerDatabaseConfigurationErrors(t *testing.T) {
 		if _, err := initDatabase(cfg); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("init database %q/%q = %v, want %q", test.name, test.dsn, err, test.want)
 		}
+	}
+	cfg := &config.Config{Database: config.DatabaseConfig{Type: "sqlite", Path: t.TempDir()}}
+	if db, err := initDatabase(cfg); db != nil || err == nil || !strings.Contains(err.Error(), "unable to open database file") {
+		t.Fatalf("initializing SQLite with a directory as the database path = %v, %v", db, err)
 	}
 }
 
