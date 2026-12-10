@@ -181,7 +181,18 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 
 	switch strings.ToLower(strings.TrimSpace(cfg.Database.Type)) {
 	case "sqlite":
-		return gorm.Open(sqlite.Open(cfg.Database.Path), gormConfig)
+		db, err := gorm.Open(sqlite.Open(cfg.Database.Path), gormConfig)
+		if err != nil {
+			return nil, err
+		}
+		pool, err := db.DB()
+		if err != nil {
+			return nil, err
+		}
+		// Serialize SQLite transactions so a traffic report can read its
+		// checkpoints and then write without competing with another writer.
+		pool.SetMaxOpenConns(1)
+		return db, nil
 	case "mysql":
 		if strings.TrimSpace(cfg.Database.DSN) == "" {
 			return nil, fmt.Errorf("MySQL 需要配置 database.dsn 或 YAGP_DATABASE_DSN")

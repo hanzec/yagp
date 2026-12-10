@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,8 +18,63 @@ import (
 
 	"yagp/pkg/nodegrpc"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 )
+
+func TestPanelDialBypassesActiveTransparentRedirect(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	host, err := nodegrpc.ParsePanelHost("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{ConfigFile: filepath.Join(t.TempDir(), "node.yaml")}
+	client, err := NewPanelClient(host, "", "", cfg.ConfigFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := client.Transport.(*http.Transport).DialContext
+	assertMark := func(want int) {
+		t.Helper()
+		conn, err := dial(t.Context(), "tcp", listener.Addr().String())
+		if want != 0 && errors.Is(err, unix.EPERM) {
+			t.Skip("socket marking requires network capabilities")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		raw, err := conn.(*net.TCPConn).SyscallConn()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mark int
+		var markErr error
+		if err := raw.Control(func(fd uintptr) {
+			mark, markErr = unix.GetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if markErr != nil || mark != want {
+			t.Fatalf("panel socket mark = %#x, %v; want %#x", mark, markErr, want)
+		}
+	}
+
+	assertMark(0)
+	path := redirectStatePath(cfg)
+	if err := os.WriteFile(path, []byte(`{"version":3,"revision":1,"owner":"rule-5","port":12345,"mark":1234}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	assertMark(1234)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	assertMark(0)
+}
 
 func TestRefreshRetriesSamePersistedRequestAfterRestart(t *testing.T) {
 	configPath := preparePanelCredentials(t)

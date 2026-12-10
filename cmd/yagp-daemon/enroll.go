@@ -71,7 +71,7 @@ func registerNode(ctx context.Context, host, token, stateDir, output, existing s
 			caFile = config.ReportCAFile
 		}
 	}
-	client, err := nodebridge.NewPanelClient(panelHost, caFile, fingerprint)
+	client, err := nodebridge.NewPanelClient(panelHost, caFile, fingerprint, existing)
 	if err != nil {
 		return 0, fmt.Errorf("load panel CA: %w", err)
 	}

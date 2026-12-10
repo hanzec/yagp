@@ -97,9 +97,16 @@ func (s *RuleService) prepareTransparentBypass(client *gost.Client, name string,
 }
 
 func transparentRedirectError(err error) error {
-	if status.Code(err) == codes.Unimplemented {
+	rpc := status.Convert(err)
+	switch rpc.Code() {
+	case codes.FailedPrecondition:
+		message := rpc.Message()
+		if strings.HasPrefix(message, "existing table inet yagp_redirect_") && strings.Contains(message, " does not match the saved transparent redirect revision") {
+			return errors.ErrTunnelRedirectRevision
+		}
+	case codes.Unimplemented:
 		// Older stream dispatchers and unsupported node environments use the same code.
-		switch status.Convert(err).Message() {
+		switch rpc.Message() {
 		case "RPC is unavailable on this side of the stream", "method ConfigureTransparentRedirect not implemented":
 			return errors.ErrTunnelTransparentDaemon
 		case "transparent redirect requires a Linux node with a configuration file":

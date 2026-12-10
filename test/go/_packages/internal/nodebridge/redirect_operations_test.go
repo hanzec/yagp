@@ -311,23 +311,23 @@ func TestInspectRedirectTablePreservesUnmanagedRules(t *testing.T) {
 	const table = "yagp_redirect_42"
 	previous := redirectState{Version: 1, Revision: 3, Owner: "rule-5"}
 	foreign := `{"nftables":[{"table":{"family":"inet","name":"yagp_redirect_42","comment":"unmanaged"}}]}`
-	if live, err := inspectRedirectTable([]byte(foreign), table, previous, true); live || err == nil ||
+	if live, err := inspectRedirectTable(t.Context(), "", []byte(foreign), table, previous, true); live || err == nil ||
 		!strings.Contains(err.Error(), `expected "yagp redirect version 1 revision 3", found table comment "unmanaged"`) {
 		t.Fatalf("unmanaged table = %t, %v", live, err)
 	}
-	if live, err := inspectRedirectTable([]byte(foreign), table, redirectState{}, true); live || err == nil ||
+	if live, err := inspectRedirectTable(t.Context(), "", []byte(foreign), table, redirectState{}, true); live || err == nil ||
 		!strings.Contains(err.Error(), "no active owner in saved state") {
 		t.Fatalf("table without a saved owner = %t, %v", live, err)
 	}
 	const manual = `{"nftables":[{"rule":{"family":"inet","table":"gost","chain":"proxy_tcp","expr":[{"redirect":{"port":12345}}]}}]}`
-	if live, err := inspectRedirectTable([]byte(manual), table, redirectState{}, true); live || err == nil {
+	if live, err := inspectRedirectTable(t.Context(), "", []byte(manual), table, redirectState{}, true); live || err == nil {
 		t.Fatalf("manual duplicate = %t, %v", live, err)
 	}
-	if live, err := inspectRedirectTable([]byte(manual), table, previous, false); live || err != nil {
+	if live, err := inspectRedirectTable(t.Context(), "", []byte(manual), table, previous, false); live || err != nil {
 		t.Fatalf("managed removal with a foreign rule = %t, %v", live, err)
 	}
 	for _, invalid := range []string{`{`, `{"nftables":[{"table":"not an object"}]}`, `{"nftables":[{"rule":"not an object"}]}`} {
-		if live, err := inspectRedirectTable([]byte(invalid), table, previous, true); live || err == nil {
+		if live, err := inspectRedirectTable(t.Context(), "", []byte(invalid), table, previous, true); live || err == nil {
 			t.Fatalf("invalid nft listing %s = %t, %v", invalid, live, err)
 		}
 	}
@@ -354,7 +354,7 @@ func TestInspectRedirectTableChecksRuleMarker(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			ruleset := []byte(`{"nftables":[` + test.live + `]}`)
-			live, err := inspectRedirectTable(ruleset, table, state, true)
+			live, err := inspectRedirectTable(t.Context(), "", ruleset, table, state, true)
 			if test.detail == "" {
 				if !live || err != nil {
 					t.Fatalf("matching marker has ownership %t, error %v", live, err)

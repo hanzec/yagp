@@ -71,10 +71,12 @@ func TestAdminRouteBoundary(t *testing.T) {
 		{http.MethodGet, "/", "", http.StatusUnauthorized},
 		{http.MethodGet, "/", "staff", http.StatusForbidden},
 		{http.MethodGet, "/", "yagp-admins", http.StatusOK},
+		{http.MethodGet, "/index.html", "yagp-admins", http.StatusOK},
 		{http.MethodGet, "/nodes/managed", "yagp-admins", http.StatusOK},
 		{http.MethodGet, "/favicon.svg", "", http.StatusOK},
 		{http.MethodHead, "/favicon.svg", "", http.StatusOK},
 		{http.MethodGet, "/assets/unavailable.js", "yagp-admins", http.StatusNotFound},
+		{http.MethodHead, "/assets/unavailable.js", "yagp-admins", http.StatusNotFound},
 		{http.MethodGet, "/api/v1/auth/info", "yagp-admins", http.StatusOK},
 		{http.MethodGet, "/api/v1/nodes", "", http.StatusUnauthorized},
 		{http.MethodGet, "/api/v1/nodes/1/gost/service", "", http.StatusUnauthorized},
@@ -126,9 +128,11 @@ func TestAdminRouteBoundary(t *testing.T) {
 		if rec.Code != tt.want {
 			t.Errorf("%s %s (%q) = %d, want %d", tt.method, tt.path, tt.group, rec.Code, tt.want)
 		}
-		if tt.path == "/nodes/managed" && (rec.Code != http.StatusOK ||
-			!strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !bytes.Contains(rec.Body.Bytes(), []byte(`id="app"`))) {
-			t.Fatal("a frontend deep link did not return the embedded app shell")
+		if tt.want == http.StatusOK && (tt.path == "/" || tt.path == "/index.html" || tt.path == "/nodes/managed") {
+			if !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") || !bytes.Contains(rec.Body.Bytes(), []byte(`id="app"`)) ||
+				rec.Header().Get("Cache-Control") != "private, no-store" {
+				t.Fatalf("%s did not return the uncached embedded app shell", tt.path)
+			}
 		}
 		if tt.path == "/favicon.svg" {
 			if rec.Header().Get("Content-Type") != "image/svg+xml" {

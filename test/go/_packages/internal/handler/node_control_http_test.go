@@ -489,10 +489,17 @@ func TestNodeHTTPBridgeOperations(t *testing.T) {
 		{codes.DeadlineExceeded, 504}, {codes.Unavailable, 502}, {codes.Unauthenticated, 502}, {codes.Internal, 500},
 	} {
 		control.reject(nodegrpc.V1_GetGostServiceStatus_FullMethodName, test.rpcCode)
-		f.request(t, "GET", path+"/gost/service", "", test.http)
+		reply := f.request(t, "GET", path+"/gost/service", "", test.http)
+		if test.rpcCode == codes.Unavailable && !strings.Contains(reply.Message, "暂时无法联系节点服务") {
+			t.Fatalf("unavailable service response: %+v", reply)
+		}
 	}
 	control.reject(nodegrpc.V1_RestartGostService_FullMethodName, codes.FailedPrecondition)
 	f.request(t, "POST", path+"/gost/restart", "", 409)
+	control.reject(nodegrpc.V1_RestartGostService_FullMethodName, codes.Unavailable)
+	if reply := f.request(t, "POST", path+"/gost/restart", "", 502); !strings.Contains(reply.Message, "Gost 重启结果待确认") {
+		t.Fatalf("disconnected restart response: %+v", reply)
+	}
 	control.reject(nodegrpc.V1_GetGostLogs_FullMethodName, codes.Unimplemented)
 	f.request(t, "GET", path+"/gost/logs", "", 501)
 

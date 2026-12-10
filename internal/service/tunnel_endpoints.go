@@ -539,7 +539,7 @@ func (s *TunnelService) cleanupEndpointTunnel(t *model.GostTunnel, save bool) er
 		}
 		if _, err := entryClient.ConfigureTransparentRedirect(context.Background(), request); err != nil && status.Code(err) != codes.Unimplemented {
 			logger.Warnf("移除隧道 %d 的入口透明分流失败: %v", t.ID, err)
-			return errors.ErrTunnelTransparentRedirect
+			return transparentRedirectError(err)
 		}
 	}
 	// Remove the entrance before its chain so a live transparent listener can't fall back to direct.

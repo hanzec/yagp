@@ -34,6 +34,10 @@ func (h *NodeHandler) RestartGostService(c *gin.Context) {
 		return
 	}
 	state, err := client.RestartGostService(c.Request.Context())
+	if status.Code(err) == codes.Unavailable {
+		response.Error(c, http.StatusBadGateway, response.CodeInternalError, "暂时无法连接节点，Gost 重启结果待确认。节点恢复连接后请查看服务状态。")
+		return
+	}
 	if err != nil {
 		nodeOperationError(c, err)
 		return
@@ -85,7 +89,9 @@ func nodeOperationError(c *gin.Context, err error) {
 		response.Error(c, http.StatusConflict, response.CodeBadRequest, rpc.Message())
 	case codes.DeadlineExceeded:
 		response.Error(c, http.StatusGatewayTimeout, response.CodeInternalError, "节点操作超时，请刷新状态确认结果")
-	case codes.Unavailable, codes.Unauthenticated:
+	case codes.Unavailable:
+		response.Error(c, http.StatusBadGateway, response.CodeInternalError, "暂时无法联系节点服务，请检查节点和守护程序的运行状态")
+	case codes.Unauthenticated:
 		response.Error(c, http.StatusBadGateway, response.CodeInternalError, "无法通过认证连接节点，请检查节点地址、证书和运行状态")
 	default:
 		response.HandleError(c, err)

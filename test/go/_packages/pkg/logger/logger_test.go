@@ -10,6 +10,37 @@ import (
 	"testing"
 )
 
+func TestInitTruncatesPreviousLog(t *testing.T) {
+	old := log
+	t.Cleanup(func() { log = old })
+
+	path := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(path, []byte("previous run\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Init(&Config{Level: "info", Format: "json", Output: path}); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Size() != 0 {
+		t.Fatalf("log size at startup = %d, want 0", file.Size())
+	}
+	Info("new run")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		Message string `json:"msg"`
+	}
+	if err := json.Unmarshal(data, &event); err != nil || event.Message != "new run" {
+		t.Fatalf("log after startup = %q, unmarshal error: %v", data, err)
+	}
+}
+
 func TestLoggerOutputAndLevels(t *testing.T) {
 	if err := Init(&Config{Level: "invalid"}); err == nil {
 		t.Fatal("invalid level accepted")

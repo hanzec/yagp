@@ -15,10 +15,12 @@ import (
 	"path/filepath"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"yagp/pkg/nodegrpc"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"gopkg.in/yaml.v3"
@@ -30,20 +32,48 @@ const (
 	refreshLeadTime      = time.Minute
 )
 
-func NewPanelClient(host nodegrpc.PanelHost, caFile, fingerprint string) (*http.Client, error) {
+func NewPanelClient(host nodegrpc.PanelHost, caFile, fingerprint, configPath string) (*http.Client, error) {
 	tlsConfig, err := host.TLSConfig(caFile, fingerprint)
 	if err != nil {
 		return nil, err
 	}
+	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	if configPath != "" {
+		path := redirectStatePath(Config{ConfigFile: configPath})
+		dialer.Control = func(network, _ string, conn syscall.RawConn) error {
+			return bypassPanelRedirect(network, conn, path)
+		}
+	}
 	return &http.Client{
 		Transport: &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			DialContext:           dialer.DialContext,
 			TLSClientConfig:       tlsConfig,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 10 * time.Second,
 			IdleConnTimeout:       90 * time.Second,
 		},
 	}, nil
+}
+
+func bypassPanelRedirect(network string, conn syscall.RawConn, path string) error {
+	if network != "tcp4" {
+		return nil
+	}
+	state, err := readRedirectState(path)
+	if err != nil || state.Owner == "" {
+		return nil
+	}
+	// Keep the control connection independent of the Gost process it manages.
+	var markErr error
+	if err := conn.Control(func(fd uintptr) {
+		markErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_MARK, int(state.Mark))
+	}); err != nil {
+		return err
+	}
+	if markErr != nil {
+		return fmt.Errorf("set panel socket mark: %w", markErr)
+	}
+	return nil
 }
 
 type panelCredentials struct {
