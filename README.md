@@ -118,7 +118,7 @@ curl -fsSL "https://raw.githubusercontent.com/hanzec/yagp/refs/tags/${version}/s
 
 ### 升级已安装节点
 
-节点清单显示已安装的 Gost 版本。在节点详情的 **版本与升级** 中可手动将 Gost 升级到最新稳定版，面板在确认升级后查询版本。`yagp-daemon` 跟随面板版本，支持手动和自动升级。在线升级需要 systemd 和可用的系统 D-Bus。
+节点清单显示已安装的 Gost 版本。在节点详情的 **版本与升级** 中可手动将 Gost 升级到最新稳定版，面板在确认升级后查询版本。`yagp-daemon` 跟随面板版本，已连接且需要更新的节点显示黄色 **需要升级**。面板会自动尝试升级所有支持在线升级的节点，也可以在节点配置中手动升级守护程序。在线升级需要 systemd 和可用的系统 D-Bus。
 
 旧版按节点 ID 存放的配置和运行文件会在 systemd 节点升级或 OpenRC 节点重新注册时迁移到 `/etc/yagp-daemon`。若旧版 CentOS 报 `systemd-run: unrecognized option '--working-directory'`，用下方的安装脚本 `upgrade` 命令更新一次守护进程。
 

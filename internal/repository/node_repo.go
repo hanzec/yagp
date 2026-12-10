@@ -280,10 +280,13 @@ func (r *NodeRepository) UpdateLastCheck(id uint) error {
 	return r.UpdateField(&model.GostNode{}, id, "last_check_at", time.Now())
 }
 
-func (r *NodeRepository) UpdateGostVersion(id uint, version string, checkedAt time.Time) error {
+func (r *NodeRepository) UpdateNodeVersions(id uint, gostVersion string, daemonUpgradeRequired *bool, checkedAt time.Time) error {
 	fields := map[string]any{"gost_version_checked_at": checkedAt}
-	if version != "" {
-		fields["gost_version"] = version
+	if gostVersion != "" {
+		fields["gost_version"] = gostVersion
+	}
+	if daemonUpgradeRequired != nil {
+		fields["daemon_upgrade_required"] = *daemonUpgradeRequired
 	}
 	return r.DB.Model(&model.GostNode{}).Where("id = ?", id).UpdateColumns(fields).Error
 }

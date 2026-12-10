@@ -281,7 +281,8 @@ func TestNodeRegistration(t *testing.T) {
 	config, err := currentStream.GetNodeConfig(ctx, &emptypb.Empty{})
 	if err != nil || !json.Valid([]byte(config.GetNftTemplate())) ||
 		!strings.Contains(config.GetNftTemplate(), nodegrpc.NftTableName(reply.GetNodeId())) ||
-		!strings.Contains(string(config.GetConfigYaml()), "node_id: "+strconv.FormatUint(reply.GetNodeId(), 10)) {
+		!strings.Contains(string(config.GetConfigYaml()), "node_id: "+strconv.FormatUint(reply.GetNodeId(), 10)) ||
+		strings.Contains(string(config.GetConfigYaml()), "auto_upgrade_") {
 		t.Fatalf("node did not receive its configuration and nftables template: %v", err)
 	}
 }

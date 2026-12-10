@@ -28,7 +28,6 @@ describe('panel API contracts', () => {
   const body = { name: 'edge' }
   const timeout = { timeout: 25000 }
   const silent = { silentError: true }
-  const nodePolicy = { auto_upgrade_daemon: true }
 
   it.each([
     ['identity', getUserInfo, 'get', '/auth/info'],
@@ -47,7 +46,6 @@ describe('panel API contracts', () => {
     ['nft config preview', () => node.getNodeNftConfig(42), 'get', '/nodes/42/nft', silent],
     ['node firewall status', () => node.getNodeFirewallStatus(42), 'get', '/nodes/42/firewall', silent],
     ['node upgrade status', () => node.getNodeUpgradeStatus(42), 'get', '/nodes/42/upgrade', silent],
-    ['node upgrade policy', () => node.updateNodeUpgradePolicy(42, nodePolicy), 'put', '/nodes/42/upgrade', { ...silent, data: nodePolicy }],
     ['start upgrade', () => node.upgradeNodeComponent(42, 'daemon'), 'post', '/nodes/42/upgrade/daemon', { ...timeout, ...silent }],
     ['rule list', () => rule.getRuleList(filters), 'get', '/rules', { params: filters }],
     ['rule details', () => rule.getRule(42), 'get', '/rules/42'],

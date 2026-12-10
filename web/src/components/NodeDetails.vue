@@ -2,7 +2,7 @@
   <header class="detail-header">
     <div class="detail-identity">
       <div class="detail-meta">
-        <span class="ops-status" :class="'is-' + (nodeStates[node.status]?.tone || 'muted')">{{ nodeStates[node.status]?.label || '未知' }}</span>
+        <span class="ops-status" :class="'is-' + (state?.tone || 'muted')">{{ state?.label || '未知' }}</span>
         <span class="detail-chip ops-mono">#{{ node.id }}</span>
         <NodeRegionFlag v-if="node.region" :region="node.region" />
         <el-tag v-for="tag in node.tags" :key="tag" size="small" type="info" effect="plain" :title="tag">{{ tag }}</el-tag>
@@ -49,11 +49,12 @@ import { computed } from 'vue'
 import { Connection, Download, PieChart, Setting } from '@element-plus/icons-vue'
 import NodeGostService from '@/components/NodeGostService.vue'
 import NodeRegionFlag from '@/components/NodeRegionFlag.vue'
-import { formatNodeTrafficUsage, nodeIPs, nodeStates } from '@/utils/node-display'
+import { formatNodeTrafficUsage, nodeHealthStatus, nodeIPs, nodeStates } from '@/utils/node-display'
 
 const props = defineProps({ node: { type: Object, required: true } })
 defineEmits(['action'])
 
+const state = computed(() => nodeStates[nodeHealthStatus(props.node)])
 const endpoints = computed(() => [
   { label: '节点 IP', value: props.node.address || '待获取地址' },
   { label: 'IPv4', value: nodeIPs(props.node, 4).join(' · ') || '不支持' },

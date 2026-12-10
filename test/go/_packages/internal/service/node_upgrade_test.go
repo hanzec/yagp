@@ -12,91 +12,57 @@ import (
 	"yagp/internal/dto"
 	"yagp/internal/model"
 	"yagp/pkg/gost"
-	"yagp/pkg/logger"
 	"yagp/pkg/nodegrpc"
 
-	"github.com/glebarez/sqlite"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
-	"gorm.io/gorm"
 )
 
-func TestAutomaticNodeUpgradeIgnoresLegacyGostPolicy(t *testing.T) {
+func TestAutomaticNodeUpgradeIncludesNodesWithLegacyDisabledPolicy(t *testing.T) {
 	t.Setenv("GH_PROXY", "")
 	useLocalReleaseAPI(t, func(w http.ResponseWriter, r *http.Request) {
 		t.Errorf("automatic upgrades queried release metadata at %s", r.URL)
 		http.NotFound(w, r)
 	})
-	if err := logger.Init(&logger.Config{Level: "error"}); err != nil {
-		t.Fatal(err)
-	}
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.GostNode{}, &model.OperationLog{}); err != nil {
-		t.Fatal(err)
-	}
-	var nodes [2]model.GostNode
-	var fixtures [2]*nodeUpgradeFixture
+	db := newServiceTestDB(t)
+	requireServiceError(t, db.Exec("ALTER TABLE nodes ADD COLUMN auto_upgrade_daemon BOOLEAN NOT NULL DEFAULT FALSE").Error, nil)
+	requireServiceError(t, db.Exec("ALTER TABLE nodes ADD COLUMN auto_upgrade_gost BOOLEAN NOT NULL DEFAULT FALSE").Error, nil)
+	var nodes [3]model.GostNode
+	var fixtures [3]*nodeUpgradeFixture
 	for i := range fixtures {
 		fixtures[i] = &nodeUpgradeFixture{gost: "3.2.5", daemon: "0.1.72-04dcad1", started: make(chan string, 8)}
 		nodes[i] = startServiceTestNode(t, fixtures[i])
 	}
-	nodes[0].UpgradePolicy.AutoUpgradeGost = true
 	nodes[1].Name = "second"
-	if err := db.Create(&nodes).Error; err != nil {
-		t.Fatal(err)
-	}
+	nodes[2].Name, nodes[2].Status = "offline", model.NodeStatusOffline
+	saveServiceFixtures(t, db, &nodes[0], &nodes[1], &nodes[2])
+	requireServiceError(t, db.Exec("UPDATE nodes SET auto_upgrade_gost = TRUE WHERE id = ?", nodes[0].ID).Error, nil)
+
 	ctx := context.Background()
 	service := NewNodeUpgradeService(db)
 	service.panelVersion = "0.1.73-abcdef0"
 	service.runAutomatic(ctx)
-	if len(fixtures[0].started)+len(fixtures[1].started) != 0 {
-		t.Fatal("a legacy Gost policy must not trigger automatic upgrades")
-	}
-	logs, total, err := NewLogService(db).List(&dto.LogListReq{Action: model.ActionAutoUpgrade})
-	requireServiceError(t, err, nil)
-	if total != 0 {
-		t.Fatalf("disabled policies emitted audit events: %+v", logs)
-	}
-	if err := service.SetPolicy(ctx, nodes[0].ID, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.SetPolicy(ctx, nodes[1].ID, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&nodes[1]).Update("auto_upgrade_gost", true).Error; err != nil {
-		t.Fatal(err)
-	}
-	stored, err := service.findNode(ctx, nodes[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stored.UpgradePolicy.AutoUpgradeGost || stored.UpgradePolicy.AutoUpgradeDaemon ||
-		stored.Username != nodes[0].Username || stored.Password != nodes[0].Password {
-		t.Fatal("saving the daemon policy must clear the old Gost setting and preserve node credentials")
-	}
 	service.runAutomatic(ctx)
-	service.runAutomatic(ctx)
-	if len(fixtures[0].started) != 0 || len(fixtures[1].started) != 1 || <-fixtures[1].started != "daemon/0.1.73-abcdef0" {
-		t.Fatal("automatic upgrade must only start yagp-daemon for the opted-in node")
+	for _, fixture := range fixtures[:2] {
+		if len(fixture.started) != 1 || <-fixture.started != "daemon/0.1.73-abcdef0" {
+			t.Fatal("each connected node must automatically upgrade only yagp-daemon")
+		}
+	}
+	if len(fixtures[2].started) != 0 {
+		t.Fatal("automatic upgrade must skip offline nodes")
 	}
 
-	logs, total, err = NewLogService(db).List(&dto.LogListReq{Action: model.ActionAutoUpgrade, ResourceType: model.ResourceTypeNode})
+	logs, total, err := NewLogService(db).List(&dto.LogListReq{Action: model.ActionAutoUpgrade, ResourceType: model.ResourceTypeNode})
 	requireServiceError(t, err, nil)
-	if total != 2 {
-		t.Fatalf("expected one start and one result, without duplicate events on the next pass; got %+v", logs)
+	if total != 4 {
+		t.Fatalf("expected one start and one result per connected node, got %+v", logs)
 	}
+	names := map[uint]string{nodes[0].ID: nodes[0].Name, nodes[1].ID: nodes[1].Name}
 	for _, entry := range logs {
-		if entry.ResourceID != nodes[1].ID || entry.Username != "系统" || entry.IPAddress != "" || entry.UserAgent != "" ||
-			!strings.Contains(entry.Details, nodes[1].Name) || !strings.Contains(entry.Details, "yagp-daemon") {
+		name, connected := names[entry.ResourceID]
+		if !connected || entry.Username != "系统" || entry.IPAddress != "" || entry.UserAgent != "" ||
+			!strings.Contains(entry.Details, name) || !strings.Contains(entry.Details, "yagp-daemon") {
 			t.Fatalf("automatic event missing attribution or node/component: %+v", entry)
 		}
 	}
@@ -125,7 +91,6 @@ func TestAutomaticNodeUpgradeRecordsFailuresAndPendingConfirmation(t *testing.T)
 				start:              tc.start, startError: tc.startError,
 			}
 			node := startServiceTestNode(t, remote)
-			node.UpgradePolicy.AutoUpgradeDaemon = true
 			saveServiceFixtures(t, db, &node)
 			s := NewNodeUpgradeService(db)
 			ctx := context.Background()
@@ -190,7 +155,6 @@ func TestAutomaticNodeUpgradeStopsOnUnconfirmedResult(t *testing.T) {
 			next := &nodeUpgradeFixture{daemon: old, started: make(chan string, 1)}
 			second := startServiceTestNode(t, next)
 			second.Name = "next"
-			first.UpgradePolicy.AutoUpgradeDaemon, second.UpgradePolicy.AutoUpgradeDaemon = true, true
 			saveServiceFixtures(t, db, &first, &second)
 			s := NewNodeUpgradeService(db)
 			s.panelVersion = target
@@ -226,7 +190,6 @@ func TestAutomaticNodeUpgradeFinishesRuntimeMigrationInSamePass(t *testing.T) {
 				state: &nodegrpc.NodeUpgradeStatus{Supported: true, DaemonVersion: "0.1.72-abcdef0"},
 			}
 			node := startServiceTestNode(t, remote)
-			node.UpgradePolicy.AutoUpgradeDaemon = true
 			saveServiceFixtures(t, db, &node)
 			remote.mu.Lock()
 			remote.nodeID = node.ID

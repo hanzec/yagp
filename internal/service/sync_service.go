@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"yagp/internal/buildinfo"
 	"yagp/internal/model"
 	"yagp/internal/repository"
 	"yagp/internal/utils"
@@ -29,6 +30,7 @@ type RuleSyncService struct {
 	ruleRepo            *repository.RuleRepository
 	tunnelRepo          *repository.TunnelRepository
 	allowlist           *GostAllowlistService
+	panelVersion        string
 	syncing             sync.Map
 	unsavedTunnelConfig sync.Map
 	ticker              *time.Ticker
@@ -39,11 +41,12 @@ type RuleSyncService struct {
 // NewRuleSyncService 创建规则状态同步服务
 func NewRuleSyncService(db *gorm.DB) *RuleSyncService {
 	return &RuleSyncService{
-		nodeRepo:   repository.NewNodeRepository(db),
-		ruleRepo:   repository.NewRuleRepository(db),
-		tunnelRepo: repository.NewTunnelRepository(db),
-		allowlist:  NewGostAllowlistService(db),
-		stopChan:   make(chan struct{}),
+		nodeRepo:     repository.NewNodeRepository(db),
+		ruleRepo:     repository.NewRuleRepository(db),
+		tunnelRepo:   repository.NewTunnelRepository(db),
+		allowlist:    NewGostAllowlistService(db),
+		panelVersion: buildinfo.Version,
+		stopChan:     make(chan struct{}),
 	}
 }
 

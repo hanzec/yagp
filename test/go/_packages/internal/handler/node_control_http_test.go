@@ -584,17 +584,11 @@ func TestNodeHTTPUpgradeLifecycle(t *testing.T) {
 		}
 		return &http.Response{StatusCode: statusCode, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
-	policy := `{"auto_upgrade_daemon":true}`
 	f.request(t, "GET", "/nodes/999/upgrade", "", 404)
-	f.request(t, "PUT", "/nodes/999/upgrade", policy, 404)
 	f.request(t, "GET", "/nodes/0/upgrade", "", 400)
-	f.request(t, "PUT", "/nodes/0/upgrade", policy, 400)
 	f.request(t, "POST", "/nodes/0/upgrade/gost", "", 400)
-	f.request(t, "PUT", path, `{"auto_upgrade_gost":true}`, 400)
-	f.request(t, "PUT", path, policy, 200)
-	f.request(t, "PUT", path, `{"auto_upgrade_gost":true,"auto_upgrade_daemon":true}`, 200)
 	view := handlerData[service.NodeUpgradeView](t, f.request(t, "GET", path, "", 200))
-	if view.AutoUpgradeGost || !view.AutoUpgradeDaemon || !view.Available || view.GostUpdateAvailable ||
+	if !view.Available || view.GostUpdateAvailable ||
 		view.LatestGostVersion != "" || view.GostVersion != "3.0.0" || !view.DaemonUpdateAvailable {
 		t.Fatalf("upgrade view: %+v", view)
 	}

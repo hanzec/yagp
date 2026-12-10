@@ -14,7 +14,7 @@ vi.mock('@/api/node', () => ({
   issueNodeRegistrationToken: vi.fn(), getNodeConfig: vi.fn(),
   getGostService: vi.fn(), getGostLogs: vi.fn(), restartGostService: vi.fn(),
   getNodeNftConfig: vi.fn(), getNodeFirewallStatus: vi.fn(),
-  getNodeUpgradeStatus: vi.fn(), updateNodeUpgradePolicy: vi.fn(), upgradeNodeComponent: vi.fn()
+  getNodeUpgradeStatus: vi.fn(), upgradeNodeComponent: vi.fn()
 }))
 vi.mock('@/api/system', () => ({ getPublicSystemConfig: vi.fn() }))
 
@@ -392,6 +392,41 @@ describe('node inventory', () => {
     pageSize.vm.$emit('change', 20)
     await flushPromises()
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, keyword: '', status: 'online', tag: '' })
+  })
+
+  it('shows connected nodes that need an upgrade in yellow and updates the detail after the upgrade', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const outdated = { ...primary, health_status: 'upgrade_required' }
+    const current = { ...primary, id: 8, name: '版本已更新', health_status: 'online' }
+    api.getNodeList.mockResolvedValueOnce(list([outdated, current, newNode]))
+      .mockResolvedValueOnce(list([outdated]))
+    api.getNode.mockResolvedValueOnce(response(outdated))
+      .mockResolvedValueOnce(response({ ...primary, health_status: 'online' }))
+
+    const view = open()
+    await flushPromises()
+    const rows = view.findAll('tbody tr')
+    expect(rows.map(row => row.get('.ops-status').text())).toEqual(['需要升级', '在线', '离线'])
+    expect(rows[0].get('.ops-status').classes()).toContain('is-warning')
+    expect(rows[0].findAll('button').map(button => button.text())).toEqual(['配置'])
+    expect(view.get('.metric-strip-item.warning .metric-strip-value').text()).toBe('1')
+    expect(view.get('.metric-strip-item.success .metric-strip-value').text()).toBe('1')
+
+    const status = view.findAllComponents(ElSelect)[0]
+    expect(status.findAllComponents(ElOption).map(option => option.props())).toContainEqual(
+      expect.objectContaining({ label: '需要升级', value: 'upgrade_required' })
+    )
+    status.vm.$emit('update:modelValue', 'upgrade_required')
+    status.vm.$emit('change', 'upgrade_required')
+    await flushPromises()
+    expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', status: 'upgrade_required', tag: '' })
+    expect(view.findAll('tbody tr')).toHaveLength(1)
+
+    await openDetail(view)
+    expect(view.get('.detail-meta .ops-status.is-warning').text()).toBe('需要升级')
+    expect(view.get('.detail-buttons').findAll('button').map(button => button.text())).toEqual(['配置'])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(view.get('.detail-meta .ops-status.is-success').text()).toBe('在线')
   })
 
   it('shows only the current usage and limit in the list and detail', async () => {

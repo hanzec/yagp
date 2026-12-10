@@ -40,7 +40,6 @@ func TestAutomaticDaemonUpgradeContinuesAfterConfirmedFailure(t *testing.T) {
 			second := &nodeUpgradeFixture{daemon: "0.1.89-abcdef0", started: make(chan string, 4)}
 			node, other := startServiceTestNode(t, first), startServiceTestNode(t, second)
 			other.Name = "second"
-			node.UpgradePolicy.AutoUpgradeDaemon, other.UpgradePolicy.AutoUpgradeDaemon = true, true
 			saveServiceFixtures(t, db, &node, &other)
 
 			s := NewNodeUpgradeService(db)
@@ -70,7 +69,6 @@ func TestAutomaticUpgradeStopsWhenWorkerCannotConfirmCompletion(t *testing.T) {
 	second := &nodeUpgradeFixture{daemon: "0.1.89-abcdef0", started: make(chan string, 4)}
 	node, other := startServiceTestNode(t, remote), startServiceTestNode(t, second)
 	other.Name = "second"
-	node.UpgradePolicy.AutoUpgradeDaemon, other.UpgradePolicy.AutoUpgradeDaemon = true, true
 	saveServiceFixtures(t, db, &node, &other)
 	s := NewNodeUpgradeService(db)
 	s.panelVersion = "0.1.90-abcdef0"

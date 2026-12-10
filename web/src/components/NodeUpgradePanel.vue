@@ -8,12 +8,11 @@
     <template v-if="status">
       <p v-if="status.reason || !status.available" class="upgrade-availability" role="status">
         {{ status.reason || '节点当前无法执行手动升级。' }}
-        <span v-if="component === 'daemon' && !status.available">守护程序的自动升级设置仍可编辑。</span>
       </p>
       <section class="upgrade-component" :aria-labelledby="'node-upgrade-' + component" :aria-busy="busy">
         <header class="upgrade-component-header">
           <h3 class="ops-subsection-title" :id="'node-upgrade-' + component">{{ componentNames[component] }}</h3>
-          <span v-if="component === 'daemon'" class="ops-status" :class="status.available && status.daemon_update_available ? 'is-success' : 'is-muted'">
+          <span v-if="component === 'daemon'" class="ops-status" :class="status.available && status.daemon_update_available ? 'is-warning' : 'is-muted'">
             {{ availabilityLabel }}
           </span>
         </header>
@@ -25,17 +24,7 @@
           <div><dt>当前版本</dt><dd class="ops-mono">{{ status.gost_version || node.gost_version || '未上报' }}</dd></div>
         </dl>
         <div class="upgrade-controls">
-          <div v-if="component === 'daemon'" class="upgrade-policy">
-            <label for="node-auto-upgrade-daemon">自动升级</label>
-            <el-switch
-              id="node-auto-upgrade-daemon"
-              aria-label="yagp-daemon 自动升级"
-              :model-value="status.auto_upgrade_daemon || false"
-              :loading="savingPolicy"
-              :disabled="busy"
-              @change="savePolicy"
-            />
-          </div>
+          <span v-if="component === 'daemon' && status.available" class="ops-muted">面板会自动升级守护程序</span>
           <el-button
             :aria-label="component === 'daemon' ? '手动升级 yagp-daemon' : undefined"
             :loading="submitting"
@@ -59,7 +48,7 @@
 
     <p v-if="actionError" class="upgrade-error" role="alert">{{ actionError }}</p>
     <div class="upgrade-refresh">
-      <el-button :loading="refreshing" :disabled="submitting || savingPolicy" @click="refreshManually">刷新版本状态</el-button>
+      <el-button :loading="refreshing" :disabled="submitting" @click="refreshManually">刷新版本状态</el-button>
     </div>
   </div>
 </template>
@@ -68,7 +57,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { confirmPanelAction } from '@/utils/panel-dialog'
-import { getNodeUpgradeStatus, updateNodeUpgradePolicy, upgradeNodeComponent } from '@/api/node'
+import { getNodeUpgradeStatus, upgradeNodeComponent } from '@/api/node'
 
 const props = defineProps({
   node: { type: Object, required: true },
@@ -77,7 +66,6 @@ const props = defineProps({
 const status = ref(null)
 const refreshing = ref(false)
 const submitting = ref(false)
-const savingPolicy = ref(false)
 const refreshError = ref('')
 const actionError = ref('')
 const pollPaused = ref(false)
@@ -90,7 +78,7 @@ const jobStates = {
   failed: { label: '升级失败', tone: 'danger' }
 }
 const componentNames = { daemon: 'yagp-daemon', gost: 'Gost' }
-const busy = computed(() => refreshing.value || submitting.value || savingPolicy.value)
+const busy = computed(() => refreshing.value || submitting.value)
 const isUpgrading = computed(() => status.value?.state === 'queued' || status.value?.state === 'running')
 const canStartUpgrade = computed(() => !busy.value && !isUpgrading.value && !refreshError.value && status.value?.available &&
   (props.component === 'daemon' ? status.value.daemon_update_available : !!status.value.gost_version))
@@ -135,7 +123,7 @@ const refresh = async () => {
   try {
     const { data } = await getNodeUpgradeStatus(props.node.id)
     const previous = status.value
-    // The panel still returns saved policy while a daemon restart hides its active job.
+    // A daemon restart can make an active job temporarily unavailable.
     const matchesJob = jobStates[data.state] && data.component === previous?.component && data.target_version === previous?.target_version
     status.value = isUpgrading.value && !matchesJob ? {
       ...data,
@@ -161,24 +149,6 @@ const refreshManually = () => {
     pollPaused.value = false
   }
   refresh()
-}
-
-const savePolicy = async (enabled) => {
-  if (busy.value) return
-  clearTimeout(pollTimer)
-  savingPolicy.value = true
-  actionError.value = ''
-  const policy = { auto_upgrade_daemon: enabled }
-  try {
-    await updateNodeUpgradePolicy(props.node.id, policy)
-    status.value = { ...status.value, ...policy }
-    ElMessage.success('已保存自动升级设置')
-  } catch (error) {
-    actionError.value = errorMessage(error, '无法保存自动升级设置，请重试。')
-  } finally {
-    savingPolicy.value = false
-    schedulePoll()
-  }
 }
 
 const startUpgrade = async () => {
@@ -219,19 +189,17 @@ onBeforeUnmount(() => {
 .upgrade-availability, .upgrade-job { padding: var(--ops-inset-padding); border: 1px solid var(--ops-border); border-radius: var(--ops-radius-inset); background: var(--ops-inset); }
 .upgrade-availability { color: var(--ops-warning); overflow-wrap: anywhere; }
 .upgrade-component { min-width: 0; padding: var(--ops-inset-padding); border: 1px solid var(--ops-border); border-radius: var(--ops-radius-inset); }
-.upgrade-component-header, .upgrade-controls, .upgrade-policy, .upgrade-job-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.upgrade-component-header, .upgrade-controls, .upgrade-job-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .upgrade-component-header, .upgrade-controls { justify-content: space-between; }
 .upgrade-component-header h3 { margin: 0; font-size: var(--ops-text-base); }
 .upgrade-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
 .upgrade-versions dt { color: var(--ops-muted); font-size: var(--ops-text-sm); }
 .upgrade-versions dd { margin: 3px 0 0; overflow-wrap: anywhere; }
-.upgrade-policy label { cursor: pointer; }
 .upgrade-job p { margin: 6px 0 0; }
 .upgrade-error { color: var(--ops-danger); white-space: pre-wrap; overflow-wrap: anywhere; }
 .upgrade-refresh { display: flex; justify-content: flex-end; }
 
 @media (max-width: 640px) {
-  .upgrade-controls .el-button, .upgrade-policy, .upgrade-refresh .el-button { min-height: 44px; }
-  .upgrade-policy :deep(.el-switch) { min-width: 44px; min-height: 44px; }
+  .upgrade-controls .el-button, .upgrade-refresh .el-button { min-height: 44px; }
 }
 </style>

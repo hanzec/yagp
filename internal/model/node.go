@@ -16,6 +16,8 @@ const (
 	NodeStatusError   NodeStatus = "error"   // 错误
 )
 
+const NodeHealthUpgradeRequired = "upgrade_required"
+
 const (
 	TrafficResetNone        = "none"
 	TrafficQuotaActive      = "active"
@@ -26,11 +28,6 @@ const (
 )
 
 var trafficQuotaLocation = time.FixedZone("UTC+8", 8*60*60)
-
-type NodeUpgradePolicy struct {
-	AutoUpgradeGost   bool `gorm:"not null;default:false" json:"auto_upgrade_gost"`
-	AutoUpgradeDaemon bool `gorm:"not null;default:false" json:"auto_upgrade_daemon"`
-}
 
 type NodeAddressMapping struct {
 	ListenIP  string `json:"listen_ip"`
@@ -80,8 +77,9 @@ type GostNode struct {
 	LocalAddresses []string `gorm:"serializer:json;type:text" json:"local_addresses"`
 	MPTCPSupported bool     `gorm:"column:mptcp_supported;not null;default:false" json:"mptcp_supported"`
 
-	GostVersion          string     `gorm:"size:64;not null;default:''" json:"gost_version"`
-	GostVersionCheckedAt *time.Time `json:"-"`
+	GostVersion           string     `gorm:"size:64;not null;default:''" json:"gost_version"`
+	GostVersionCheckedAt  *time.Time `json:"-"`
+	DaemonUpgradeRequired bool       `gorm:"not null;default:false" json:"-"`
 
 	// Existing supplemental addresses remain available to Gost source allowlists.
 	ManualAddresses []string             `gorm:"serializer:json;type:text" json:"manual_addresses,omitempty"`
@@ -90,7 +88,6 @@ type GostNode struct {
 	RegistrationTokenHash string     `gorm:"size:64" json:"-"`
 	RegistrationExpiresAt *time.Time `json:"-"`
 	NodeCredentials       `gorm:"embedded" json:"-"`
-	UpgradePolicy         NodeUpgradePolicy `gorm:"embedded" json:"-"`
 
 	// 流量统计
 	TotalBytes  int64 `gorm:"default:0" json:"total_bytes"`
@@ -120,6 +117,13 @@ type GostNode struct {
 // TableName 指定表名
 func (GostNode) TableName() string {
 	return "nodes"
+}
+
+func (n GostNode) HealthStatus() string {
+	if n.Status == NodeStatusOnline && n.DaemonUpgradeRequired {
+		return NodeHealthUpgradeRequired
+	}
+	return string(n.Status)
 }
 
 // TrafficQuotaWindow returns the period start in Unix seconds, or zero for a lifetime quota.

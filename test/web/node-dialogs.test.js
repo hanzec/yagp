@@ -1,5 +1,4 @@
 import { flushPromises } from '@vue/test-utils'
-import { ElSwitch } from 'element-plus'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NodeGostService from '@/components/NodeGostService.vue'
@@ -16,7 +15,6 @@ vi.mock('@/api/node', () => ({
   getNodeNftConfig: vi.fn(),
   getNodeFirewallStatus: vi.fn(),
   getNodeUpgradeStatus: vi.fn(),
-  updateNodeUpgradePolicy: vi.fn(),
   upgradeNodeComponent: vi.fn()
 }))
 
@@ -427,8 +425,7 @@ describe('nftables preview', () => {
 describe('node upgrades', () => {
   const available = {
     available: true,
-    daemon_version: '1.0', latest_daemon_version: '1.1', daemon_update_available: true,
-    auto_upgrade_daemon: true
+    daemon_version: '1.0', latest_daemon_version: '1.1', daemon_update_available: true
   }
   const manual = (view) => view.get('button[aria-label="手动升级 yagp-daemon"]')
   const openDaemonPanel = () => {
@@ -439,7 +436,7 @@ describe('node upgrades', () => {
   it('queries the latest Gost release only through a confirmed manual upgrade request', async () => {
     const installed = {
       ...available,
-      gost_version: 'v3.2.7', latest_gost_version: 'v3.2.8', gost_update_available: false, auto_upgrade_gost: true
+      gost_version: 'v3.2.7', latest_gost_version: 'v3.2.8', gost_update_available: false
     }
     api.getNodeUpgradeStatus.mockResolvedValue(response(installed))
     const view = open(NodeUpgradeDialog)
@@ -496,7 +493,7 @@ describe('node upgrades', () => {
     expect(view.find('.upgrade-job').exists()).toBe(false)
   })
 
-  it('keeps policy editable on an unavailable node and commits changes only on success', async () => {
+  it('shows daemon version availability without an editable upgrade switch', async () => {
     api.getNodeUpgradeStatus.mockRejectedValueOnce(apiError('节点维护中'))
       .mockResolvedValueOnce(response({ available: false, reason: '需要升级守护程序' }))
       .mockResolvedValueOnce(response({ ...available, daemon_version: '', latest_daemon_version: '', daemon_update_available: false }))
@@ -508,20 +505,8 @@ describe('node upgrades', () => {
     expect(view.get('[role="alert"]').text()).toBe('节点维护中')
     await click(view, '刷新版本状态')
     expect(view.text()).toContain('需要升级守护程序')
-    expect(view.text()).toContain('自动升级设置仍可编辑')
+    expect(view.find('[role="switch"]').exists()).toBe(false)
     expect(manual(view).element.disabled).toBe(true)
-
-    const daemon = view.getComponent(ElSwitch)
-    api.updateNodeUpgradePolicy.mockRejectedValueOnce(new Error('权限不足')).mockResolvedValue(response({}))
-    daemon.vm.$emit('change', true)
-    await flushPromises()
-    expect(view.get('[role="alert"]').text()).toBe('权限不足')
-    expect(daemon.props('modelValue')).toBe(false)
-    daemon.vm.$emit('change', true)
-    await flushPromises()
-    expect(api.updateNodeUpgradePolicy).toHaveBeenLastCalledWith(node.id, { auto_upgrade_daemon: true })
-    expect(daemon.props('modelValue')).toBe(true)
-    expect(messages.success).toHaveBeenCalledWith('已保存自动升级设置')
     await click(view, '刷新版本状态')
     expect(view.text()).toContain('版本待确认')
     await click(view, '刷新版本状态')
@@ -533,7 +518,9 @@ describe('node upgrades', () => {
     api.getNodeUpgradeStatus.mockResolvedValue(response(available))
     const view = openDaemonPanel()
     await flushPromises()
-    expect(view.text()).toContain('有可用更新')
+    expect(view.get('.upgrade-component-header .is-warning').text()).toBe('有可用更新')
+    expect(view.text()).toContain('面板会自动升级守护程序')
+    expect(view.find('[role="switch"]').exists()).toBe(false)
     expect(view.findAll('.upgrade-versions dd').map(version => version.text())).toEqual(['1.0', '1.1'])
     expect(view.find('[aria-labelledby="node-upgrade-gost"]').exists()).toBe(false)
     messages.confirm.mockRejectedValueOnce('cancel')

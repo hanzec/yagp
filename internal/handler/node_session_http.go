@@ -59,11 +59,8 @@ func (h *streamReports) GetNodeConfig(ctx context.Context, _ *emptypb.Empty) (*n
 		NodeID             uint   `yaml:"node_id"`
 		TrafficLimitBytes  int64  `yaml:"traffic_limit_bytes"`
 		TrafficResetPeriod string `yaml:"traffic_reset_period"`
-		AutoUpgradeGost    bool   `yaml:"auto_upgrade_gost"`
-		AutoUpgradeDaemon  bool   `yaml:"auto_upgrade_daemon"`
 	}{
 		NodeID: node.ID, TrafficLimitBytes: node.TrafficLimitBytes, TrafficResetPeriod: node.TrafficResetPeriod,
-		AutoUpgradeDaemon: node.UpgradePolicy.AutoUpgradeDaemon,
 	})
 	if err != nil {
 		return nil, status.Error(codes.Internal, "could not encode node configuration")

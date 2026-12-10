@@ -99,7 +99,6 @@ func (r *Router) Setup(engine *gin.Engine) {
 		authRoutes.DELETE("/nodes/:id", nodeHandler.Delete)
 		authRoutes.GET("/nodes/:id/config", nodeHandler.GetConfig)
 		authRoutes.GET("/nodes/:id/upgrade", nodeHandler.GetUpgrade)
-		authRoutes.PUT("/nodes/:id/upgrade", nodeHandler.SetUpgradePolicy)
 		authRoutes.POST("/nodes/:id/upgrade/:component", nodeHandler.StartUpgrade)
 		authRoutes.GET("/nodes/:id/gost/service", nodeHandler.GostServiceStatus)
 		authRoutes.POST("/nodes/:id/gost/restart", nodeHandler.RestartGostService)
