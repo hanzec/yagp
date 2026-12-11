@@ -212,6 +212,7 @@ func TestRemoveLegacyTransparentRedirectWithMissingJSONTableComment(t *testing.T
 		{name: "different revision", table: table, comment: "\tcomment \"yagp redirect version 1 revision 2\"\n", wantOK: true},
 		{name: "older live version", table: table, comment: "\tcomment \"" + expected + "\"\n", newerVersion: true, wantOK: true},
 		{name: "foreign table comment", table: table, comment: "\tcomment \"unmanaged\"\n", mark: mark, port: port},
+		{name: "foreign table comment after flags", table: table, comment: "\tflags dormant\n\tcomment \"unmanaged\"\n", mark: mark, port: port},
 		{name: "nested rule comment", table: table, comment: "\tchain output {\n\t\tcomment \"" + expected + "\"\n\t}\n"},
 		{name: "different table", table: "outside", mark: mark, port: port},
 		{name: "text lookup fails", table: table, lookupErr: "No such file or directory", mark: mark, port: port},

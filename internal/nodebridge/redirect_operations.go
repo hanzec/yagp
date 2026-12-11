@@ -405,7 +405,10 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 			return redirectTableMissing, fmt.Errorf("%s: expected %q, missing comment on output jump to proxy_output in nft JSON; read table comment in nft text: %w", mismatch, expectedComment, err)
 		}
 		if body, ok := strings.CutPrefix(string(text), fmt.Sprintf("table inet %s {\n", table)); ok {
-			line, _, _ := strings.Cut(body, "\n")
+			line, rest, _ := strings.Cut(body, "\n")
+			if strings.HasPrefix(strings.TrimSpace(line), "flags ") {
+				line, _, _ = strings.Cut(rest, "\n")
+			}
 			if quoted, present := strings.CutPrefix(strings.TrimSpace(line), "comment "); present {
 				comment, _ = strconv.Unquote(quoted)
 			} else if matchesLegacyRedirect(legacyProxyRules, current) {
