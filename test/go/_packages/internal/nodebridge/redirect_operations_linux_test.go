@@ -166,24 +166,55 @@ esac
 	}
 }
 
-func TestRemoveLegacyTransparentRedirectUsesTableCommentOmittedFromJSON(t *testing.T) {
+func legacyRedirectTestRuleset(table string, mark, port uint32) string {
+	objects := []string{
+		`{"metainfo":{"version":"1.0.4","json_schema_version":1}}`,
+		fmt.Sprintf(`{"table":{"family":"inet","name":%q,"handle":1}}`, table),
+		fmt.Sprintf(`{"chain":{"family":"inet","table":%q,"name":"output","handle":2,"type":"nat","hook":"output","prio":-101,"policy":"accept"}}`, table),
+		fmt.Sprintf(`{"chain":{"family":"inet","table":%q,"name":"proxy_output","handle":3}}`, table),
+		fmt.Sprintf(`{"set":{"family":"inet","table":%q,"name":"bypass4","type":"ipv4_addr","handle":1,"flags":["interval"],"elem":[{"prefix":{"addr":"0.0.0.0","len":8}}]}}`, table),
+		fmt.Sprintf(redirectTestOutput, table, "output", "", "proxy_output"),
+	}
+	if mark != 0 {
+		objects = append(objects, fmt.Sprintf(`{"rule":{"family":"inet","table":%q,"chain":"proxy_output","handle":6,"expr":[{"match":{"op":"==","left":{"meta":{"key":"mark"}},"right":%d}},{"counter":{"packets":12,"bytes":1400}},{"return":null}]}}`, table, mark))
+	}
+	objects = append(objects,
+		fmt.Sprintf(`{"rule":{"family":"inet","table":%q,"chain":"proxy_output","handle":7,"expr":[{"match":{"op":"==","left":{"meta":{"key":"nfproto"}},"right":10}},{"counter":{"packets":0,"bytes":0}},{"return":null}]}}`, table),
+		fmt.Sprintf(`{"rule":{"family":"inet","table":%q,"chain":"proxy_output","handle":8,"expr":[{"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":"@bypass4"}},{"counter":{"packets":0,"bytes":0}},{"return":null}]}}`, table),
+		fmt.Sprintf(`{"rule":{"family":"inet","table":%q,"chain":"proxy_output","handle":9,"expr":[{"match":{"op":"==","left":{"fib":{"result":"type","flags":["daddr"]}},"right":2}},{"counter":{"packets":0,"bytes":0}},{"return":null}]}}`, table),
+	)
+	if port != 0 {
+		objects = append(objects, fmt.Sprintf(`{"rule":{"family":"inet","table":%q,"chain":"proxy_output","handle":10,"expr":[{"match":{"op":"==","left":{"meta":{"key":"nfproto"}},"right":2}},{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":6}},{"counter":{"packets":0,"bytes":0}},{"redirect":{"port":%d}}]}}`, table, port))
+	}
+	return `{"nftables":[` + strings.Join(objects, ",") + `]}`
+}
+
+func TestRemoveLegacyTransparentRedirectWithMissingJSONTableComment(t *testing.T) {
 	const expected = "yagp redirect version 1 revision 1"
+	const table = "yagp_redirect_4"
+	const mark, port = 1493172224, 12345
 	for _, tc := range []struct {
 		name         string
 		table        string
 		comment      string
 		lookupErr    string
 		newerVersion bool
+		mark, port   uint32
 		wantOK       bool
 	}{
-		{name: "matching table comment", table: "yagp_redirect_4", comment: "\tcomment \"" + expected + "\"\n", wantOK: true},
-		{name: "absent comment", table: "yagp_redirect_4"},
-		{name: "different revision", table: "yagp_redirect_4", comment: "\tcomment \"yagp redirect version 1 revision 2\"\n", wantOK: true},
-		{name: "older live version", table: "yagp_redirect_4", comment: "\tcomment \"" + expected + "\"\n", newerVersion: true, wantOK: true},
-		{name: "foreign table comment", table: "yagp_redirect_4", comment: "\tcomment \"unmanaged\"\n"},
-		{name: "nested rule comment", table: "yagp_redirect_4", comment: "\tchain output {\n\t\tcomment \"" + expected + "\"\n\t}\n"},
-		{name: "different table", table: "outside", comment: "\tcomment \"" + expected + "\"\n"},
-		{name: "text lookup fails", table: "yagp_redirect_4", lookupErr: "No such file or directory"},
+		{name: "matching table comment", table: table, comment: "\tcomment \"" + expected + "\"\n", wantOK: true},
+		{name: "no comment and matching saved rules", table: table, mark: mark, port: port, wantOK: true},
+		{name: "no comment and missing mark rule", table: table, port: port},
+		{name: "no comment and mismatched mark", table: table, mark: mark + 1, port: port},
+		{name: "no comment and missing redirect rule", table: table, mark: mark},
+		{name: "no comment and mismatched port", table: table, mark: mark, port: port + 1},
+		{name: "no comment and non-legacy saved version", table: table, mark: mark, port: port, newerVersion: true},
+		{name: "different revision", table: table, comment: "\tcomment \"yagp redirect version 1 revision 2\"\n", wantOK: true},
+		{name: "older live version", table: table, comment: "\tcomment \"" + expected + "\"\n", newerVersion: true, wantOK: true},
+		{name: "foreign table comment", table: table, comment: "\tcomment \"unmanaged\"\n", mark: mark, port: port},
+		{name: "nested rule comment", table: table, comment: "\tchain output {\n\t\tcomment \"" + expected + "\"\n\t}\n"},
+		{name: "different table", table: "outside", mark: mark, port: port},
+		{name: "text lookup fails", table: table, lookupErr: "No such file or directory", mark: mark, port: port},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -191,10 +222,11 @@ func TestRemoveLegacyTransparentRedirectUsesTableCommentOmittedFromJSON(t *testi
 			applied := filepath.Join(dir, "applied")
 			t.Setenv("YAGP_TEST_NFT_APPLIED", applied)
 			t.Setenv("YAGP_TEST_NFT_TABLE", "table inet "+tc.table+" {\n"+tc.comment+"}\n")
+			t.Setenv("YAGP_TEST_NFT_RULESET", legacyRedirectTestRuleset(table, tc.mark, tc.port))
 			t.Setenv("YAGP_TEST_NFT_LOOKUP_ERROR", tc.lookupErr)
 			const program = `#!/bin/sh
 case "$*" in
-  '-j -nn list ruleset') echo '{"nftables":[{"metainfo":{"version":"1.0.4"}},{"table":{"family":"inet","name":"yagp_redirect_4","handle":1}},{"rule":{"family":"inet","table":"yagp_redirect_4","chain":"output","handle":5,"expr":[{"jump":{"target":"proxy_output"}}]}}]}' ;;
+  '-j -nn list ruleset') printf '%s\n' "$YAGP_TEST_NFT_RULESET" ;;
   '-nn list table inet yagp_redirect_4')
     if [ -n "$YAGP_TEST_NFT_LOOKUP_ERROR" ]; then
       printf '%s\n' "$YAGP_TEST_NFT_LOOKUP_ERROR" >&2
@@ -213,7 +245,7 @@ esac
 			if tc.newerVersion {
 				savedVersion = redirectRulesVersion
 			}
-			previous := fmt.Sprintf(`{"version":%d,"revision":1,"owner":"rule-4","port":12345,"mark":1493172224}`, savedVersion)
+			previous := fmt.Sprintf(`{"version":%d,"revision":1,"owner":"rule-4","port":%d,"mark":%d}`, savedVersion, port, mark)
 			if err := os.WriteFile(path, []byte(previous), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +254,7 @@ esac
 				Action: nodegrpc.TransparentRedirectAction_TRANSPARENT_REDIRECT_ACTION_REMOVE, Owner: "rule-4",
 			})
 			if !tc.wantOK {
-				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), expected) {
+				if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), redirectTableComment(savedVersion, 1)) {
 					t.Fatalf("remove error = %v, want revision conflict", err)
 				}
 				if tc.lookupErr != "" && !strings.Contains(err.Error(), "read table comment in nft text: "+tc.lookupErr) {

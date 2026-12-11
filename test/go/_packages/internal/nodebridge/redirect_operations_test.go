@@ -72,16 +72,14 @@ func TestRestoreTransparentRedirectChecksAndUpgradesVersion(t *testing.T) {
 	}
 	t.Setenv("YAGP_TEST_NFT_APPLIED", filepath.Join(bin, "applied"))
 	t.Setenv("YAGP_TEST_NFT_LIVE", filepath.Join(bin, "live"))
-	legacyMarker := redirectTableComment(initial.Version, initial.Revision)
-	t.Setenv("YAGP_TEST_NFT_LEGACY_TABLE", fmt.Sprintf("table inet yagp_redirect_42 {\n\tcomment %q\n}\n", legacyMarker))
+	t.Setenv("YAGP_TEST_NFT_LEGACY_TABLE", "table inet yagp_redirect_42 {\n\tchain output {\n\t\ttype nat hook output priority -101; policy accept;\n\t}\n}\n")
 	install := func(ruleset string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(bin, "live"), []byte(ruleset), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	legacyRules := redirectTestTable + "," + fmt.Sprintf(redirectTestOutput, "yagp_redirect_42", "output", "", "proxy_output")
-	install(`{"nftables":[` + legacyRules + `]}`)
+	install(legacyRedirectTestRuleset("yagp_redirect_42", initial.Mark, initial.Port))
 	const nft = `#!/bin/sh
 case "$1" in
   -j) /bin/cat "$YAGP_TEST_NFT_LIVE" ;;
@@ -117,7 +115,9 @@ esac
 	if _, err := os.Stat(filepath.Join(bin, "applied")); !os.IsNotExist(err) {
 		t.Fatalf("current live rules were reapplied: %v", err)
 	}
-	install(`{"nftables":[` + legacyRules + `]}`)
+	legacyMarker := redirectTableComment(initial.Version, initial.Revision)
+	t.Setenv("YAGP_TEST_NFT_LEGACY_TABLE", fmt.Sprintf("table inet yagp_redirect_42 {\n\tcomment %q\n}\n", legacyMarker))
+	install(legacyRedirectTestRuleset("yagp_redirect_42", initial.Mark, initial.Port))
 	if err := control.restoreTransparentRedirect(t.Context()); err != nil {
 		t.Fatalf("restore with a stale table: %v", err)
 	}
