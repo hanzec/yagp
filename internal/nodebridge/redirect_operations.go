@@ -315,6 +315,7 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 	expectedComment := redirectTableComment(current.Version, current.Revision)
 	var foundTable, foundOutputJump bool
 	var tableComment, outputComment string
+	var legacyProxyRules [][]nftObject
 	var manualRedirect error
 	for _, object := range listing.Objects {
 		if raw := object["metainfo"]; raw != nil {
@@ -354,6 +355,9 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 		}
 		if err := json.Unmarshal(object["rule"], &rule); err != nil {
 			return redirectTableMissing, err
+		}
+		if current.Version == 1 && rule.Family == "inet" && rule.Table == table && rule.Chain == "proxy_output" && rule.Comment == "" {
+			legacyProxyRules = append(legacyProxyRules, rule.Expr)
 		}
 		if tableComment == "" && outputComment != expectedComment && rule.Family == "inet" && rule.Table == table && rule.Chain == "output" {
 			for _, expr := range rule.Expr {
@@ -400,9 +404,17 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 		if err != nil {
 			return redirectTableMissing, fmt.Errorf("%s: expected %q, missing comment on output jump to proxy_output in nft JSON; read table comment in nft text: %w", mismatch, expectedComment, err)
 		}
-		if header, ok := strings.CutPrefix(string(text), fmt.Sprintf("table inet %s {\n\tcomment ", table)); ok {
-			line, _, _ := strings.Cut(header, "\n")
-			comment, _ = strconv.Unquote(line)
+		if body, ok := strings.CutPrefix(string(text), fmt.Sprintf("table inet %s {\n", table)); ok {
+			line, rest, _ := strings.Cut(body, "\n")
+			if strings.HasPrefix(strings.TrimSpace(line), "flags ") {
+				line, _, _ = strings.Cut(rest, "\n")
+			}
+			if quoted, present := strings.CutPrefix(strings.TrimSpace(line), "comment "); present {
+				comment, _ = strconv.Unquote(quoted)
+			} else if matchesLegacyRedirect(legacyProxyRules, current) {
+				// Some kernels drop the v1 table comment. Rebuild using the saved listener's mark and port.
+				return redirectTableStale, manualRedirect
+			}
 		}
 		detail = fmt.Sprintf("missing comment on output jump to proxy_output in nft JSON; found table comment %q in nft text", comment)
 	}
@@ -413,6 +425,39 @@ func inspectRedirectTable(ctx context.Context, nft string, ruleset []byte, table
 		return redirectTableStale, manualRedirect
 	}
 	return redirectTableMissing, fmt.Errorf("%s: expected %q, %s", mismatch, expectedComment, detail)
+}
+
+func matchesLegacyRedirect(rules [][]nftObject, state redirectState) bool {
+	var markMatches, portMatches bool
+	for _, expr := range rules {
+		if len(expr) < 2 || expr[len(expr)-2]["counter"] == nil {
+			continue
+		}
+		action := expr[len(expr)-1]
+		if len(expr) == 3 && action["return"] != nil {
+			var match struct {
+				Op    string `json:"op"`
+				Right uint32 `json:"right"`
+				Left  struct {
+					Meta struct {
+						Key string `json:"key"`
+					} `json:"meta"`
+				} `json:"left"`
+			}
+			if json.Unmarshal(expr[0]["match"], &match) == nil && match.Op == "==" && match.Left.Meta.Key == "mark" && match.Right == state.Mark {
+				markMatches = true
+			}
+		}
+		if target := action["redirect"]; target != nil {
+			var redirect struct {
+				Port uint32 `json:"port"`
+			}
+			if json.Unmarshal(target, &redirect) == nil && redirect.Port == state.Port {
+				portMatches = true
+			}
+		}
+	}
+	return markMatches && portMatches
 }
 
 func writeRedirectState(ctx context.Context, nft, path, table string, current, next redirectState) error {
