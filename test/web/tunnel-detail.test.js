@@ -160,8 +160,8 @@ describe('Managed tunnel details', () => {
       ...tunnel, connections: [path(70, 1, 3), path(71, 3, 2), path(72, 2, 1), path(73, 1, 3)]
     } })
     const wrapper = await mountDetail()
-    const diagram = wrapper.get('[data-testid="tunnel-topology"]')
-    expect(diagram.findAll('[data-node-id]')).toHaveLength(3)
+    const diagram = wrapper.get('.network-topology')
+    expect(diagram.findAll('.network-node')).toHaveLength(3)
     expect(diagram.findAll('.network-connections li').map(item => item.text())).toEqual(['A → C', 'C → B', 'B → A'])
     expect(diagram.findAll('.network-edge[tabindex], .network-edge[role="button"]')).toHaveLength(0)
     expect(wrapper.get('.tunnel-overview .ops-mono').text()).toBe('#7')

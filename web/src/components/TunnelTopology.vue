@@ -1,5 +1,5 @@
 <template>
-  <div class="network-topology" :class="{ 'is-compact': compact }" data-testid="tunnel-topology">
+  <div class="network-topology" :class="{ 'is-compact': compact }">
     <div class="network-topology-toolbar">
       <div class="network-view-controls" role="group" aria-label="拓扑图显示大小">
         <button type="button" aria-label="适应拓扑图宽度" :aria-pressed="viewMode === 'fit'" @click="viewMode = 'fit'">适应宽度</button>
@@ -12,15 +12,15 @@
         <defs>
           <marker :id="arrowId" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" class="network-arrow" /></marker>
         </defs>
-        <g v-for="column in layout.columns" :key="column.index" class="network-column-heading" :data-column-index="column.index">
+        <g v-for="column in layout.columns" :key="column.index" class="network-column-heading">
           <title>{{ column.title }}</title>
           <text :x="column.centerX" y="25" text-anchor="middle">{{ compact ? column.shortTitle : column.title }}</text>
         </g>
-        <g v-for="link in layout.links" :key="link.id" class="network-edge" :data-link-id="link.id">
+        <g v-for="link in layout.links" :key="link.id" class="network-edge">
           <title>{{ link.source.name }} → {{ link.target.name }}</title>
           <path :d="link.path" class="network-edge-line" :marker-end="`url(#${arrowId})`" />
         </g>
-        <g v-for="node in layout.nodes" :key="node.id" :data-node-id="node.id" :data-node-column="node.column" class="network-node" :transform="`translate(${node.x}, ${node.y})`">
+        <g v-for="node in layout.nodes" :key="node.id" class="network-node" :transform="`translate(${node.x}, ${node.y})`">
           <title>{{ node.name }}，节点 #{{ node.id }}，{{ node.incoming + node.outgoing }} 条关联链路</title>
           <rect :width="node.width" :height="node.height" rx="8" />
           <foreignObject :x="compact ? 4 : 12" y="10" :width="node.width - (compact ? 8 : 24)" :height="node.height - 20">

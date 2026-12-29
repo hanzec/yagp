@@ -275,11 +275,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, reactive, computed, defineAsyncComponent, nextTick, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, Monitor, Plus, Search } from '@element-plus/icons-vue'
-import { useInventoryList } from '@/utils/inventory-list'
+import { useInventoryList, useInventoryPolling } from '@/utils/inventory-list'
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import NodeDetails from '@/components/NodeDetails.vue'
@@ -731,14 +731,8 @@ watch([() => detailNode.value?.id, () => route.hash], ([id, hash]) => {
   detailPage.value?.querySelector('#node-gost-title')?.focus()
 }, { flush: 'post' })
 
-let refreshTimer
-onMounted(() => {
-  refreshTimer = setInterval(() => {
-    if (!document.hidden) refreshCurrentView(true)
-  }, 5000)
-})
+useInventoryPolling(refreshCurrentView)
 onBeforeUnmount(() => {
-  clearInterval(refreshTimer)
   installDialogVisible.value = false
   resetInstall()
 })

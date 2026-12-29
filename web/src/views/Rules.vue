@@ -251,21 +251,7 @@
             </el-form-item>
             <TargetRoutingFields v-model:original-target="form.use_original_target" v-model:match-rules="form.match_rules" v-model:ruleset-ids="form.ruleset_ids" v-model:manual-domains-text="form.manualDomainsText" />
             <GostTransportOptions v-model="form.protocol_options" :protocol="form.protocol" :mptcp-supported="selectedNode?.mptcp_supported === true" class="rule-form-wide" />
-            <el-form-item v-if="!form.use_original_target" label="目标地址" prop="targetList" class="rule-form-wide">
-              <div class="rule-target-list">
-                <div v-for="(item, index) in form.targetList" :key="index" class="rule-target-item">
-                  <el-input v-model.trim="item.address" :aria-label="'目标地址 ' + (index + 1)" aria-describedby="rule-target-address-help" placeholder="例如 example.com:443 或 192.168.1.10:8080" />
-                  <el-button text type="danger" :icon="Remove" :aria-label="'移除目标地址 ' + (index + 1)" @click="removeTarget(index)" />
-                </div>
-                <el-button :icon="Plus" @click="form.targetList.push({ address: '' })">添加目标地址</el-button>
-                <p id="rule-target-address-help" class="rule-form-hint ops-muted">填写域名或 IP 与端口。HTTPS 会透传客户端发送的 SNI，无需额外开启。</p>
-              </div>
-            </el-form-item>
-            <el-form-item v-if="!form.use_original_target" label="负载均衡" prop="strategy">
-              <el-select v-model="form.strategy">
-                <el-option v-for="(label, value) in strategies" :key="value" :label="label" :value="value" />
-              </el-select>
-            </el-form-item>
+            <FixedTargetFields v-if="!form.use_original_target" :form="form" help-id="rule-target-address-help" />
           </div>
         </section>
       </el-form>
@@ -280,36 +266,29 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { hasTunnelBindings, needsStop } from '@/utils/rule-state'
-import { useInventoryList } from '@/utils/inventory-list'
+import { useInventoryPolling, usePagedInventory } from '@/utils/inventory-list'
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
 import PanelDialog from '@/components/PanelDialog.vue'
+import FixedTargetFields from '@/components/FixedTargetFields.vue'
 import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
 import { formatEndpoint, mappedConnectEndpoint } from '@/utils/node-address-mapping'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 import { supportedProtocolOptions, tunnelProtocols } from '@/utils/gost-protocols'
-import { targetRoutingFields, targetRoutingPayload, usesOriginalTarget } from '@/utils/target-policy'
-import { ArrowDown, CircleCheck, Plus, Remove, Search, Switch, VideoPause, Warning } from '@element-plus/icons-vue'
+import { fixedTargetPayload, targetRoutingFields, targetRoutingPayload, usesOriginalTarget } from '@/utils/target-policy'
+import { ArrowDown, CircleCheck, Plus, Search, Switch, VideoPause, Warning } from '@element-plus/icons-vue'
 import MetricStrip from '@/components/MetricStrip.vue'
-import { getRoutingNodes } from '@/api/node'
+import { useRoutingNodes } from '@/utils/routing-nodes'
 import { checkRuleListener, createRule, deleteRule, getRuleList, startRule, stopRule, updateRule } from '@/api/rule'
 
-const nodeList = ref([])
-const nodeOptionsLoading = ref(false)
-const nodeOptionsError = ref(false)
-const page = ref(1)
-const pageSize = ref(10)
-
-const emptyFilters = { keyword: '', node_id: '', status: '' }
-const filters = reactive({ ...emptyFilters })
-const activeFilters = ref({ ...emptyFilters })
-const { items: ruleList, total, loading, loadError: listError, fetchData } = useInventoryList(() =>
-  getRuleList({ page: page.value, pageSize: pageSize.value, ...activeFilters.value })
-)
-const hasFilters = computed(() => Object.values(activeFilters.value).some(Boolean))
+const { nodeList, nodeOptionsLoading, nodeOptionsError, fetchNodes } = useRoutingNodes()
+const {
+  items: ruleList, total, loading, loadError: listError, fetchData,
+  page, pageSize, filters, hasFilters, applyFilters, clearFilters
+} = usePagedInventory(getRuleList, { keyword: '', node_id: '', status: '' })
 
 const connectEndpoints = computed(() => Object.fromEntries(ruleList.value.map(rule => [
   rule.id, mappedConnectEndpoint(rule.node, rule.listen_ip, rule.listen_port)
@@ -344,7 +323,6 @@ const restartHint = computed(() => form.role === 'exit'
   ? '共用出口继续使用已生效配置，关联链路全部停止后，下次启动时应用变更。新增连接仅更新来源 IP 白名单。'
   : '新建或启动使用此入口的隧道时，面板会自动重启受影响的运行中隧道以应用变更。重启期间连接可能短暂中断。')
 const endpointRoles = { entry: '入口', exit: '出口' }
-const strategies = { round: '轮询', rand: '随机', fifo: '先进先出', hash: '哈希' }
 const formRef = ref(null)
 let savedProtocolOptions = false
 let savedRelayConfig = null
@@ -360,9 +338,7 @@ const form = reactive({
   listen_ip: '',
   listen_port: null,
   remark: '',
-  ...targetRoutingFields(),
-  targetList: [{ address: '' }],
-  strategy: 'round'
+  ...targetRoutingFields()
 })
 const transparentEntry = computed(() => form.role === 'entry' && form.protocol === 'red')
 
@@ -394,9 +370,7 @@ const formRules = {
   protocol: [{ required: true, message: '请选择协议', trigger: 'change' }],
   listen_port: [{ required: true, message: '请输入监听端口', trigger: 'change' }],
   listen_ip: [{ validator: (_rule, value, callback) => callback(form.role === 'exit' && (value === '::1' || value.startsWith('127.'))
-    ? new Error('出口须使用可达的本机 IP，或选择所有接口') : undefined), trigger: 'change' }],
-  targetList: [{ validator: (_rule, value, callback) => callback(form.role === 'exit' && !form.use_original_target && !value.some(item => item.address.trim())
-    ? new Error('请至少填写一个目标地址') : undefined), trigger: 'blur' }]
+    ? new Error('出口须使用可达的本机 IP，或选择所有接口') : undefined), trigger: 'change' }]
 }
 
 watch(() => form.role, role => {
@@ -414,42 +388,11 @@ const handleEntryProtocolChange = protocol => {
   if (protocol === 'red') form.listen_ip = '127.0.0.1'
 }
 
-const removeTarget = index => {
-  form.targetList.splice(index, 1)
-  if (!form.targetList.length) form.targetList.push({ address: '' })
-}
-
 const byteUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
 const formatBytes = (bytes = 0) => {
   if (!bytes) return '0 B'
   const index = Math.min(Math.floor(Math.log10(bytes) / 3), byteUnits.length - 1)
   return Math.round((bytes / 1000 ** index) * 100) / 100 + ' ' + byteUnits[index]
-}
-
-const fetchNodes = async () => {
-  if (nodeOptionsLoading.value) return
-  nodeOptionsLoading.value = true
-  nodeOptionsError.value = false
-  try {
-    nodeList.value = await getRoutingNodes()
-  } catch {
-    nodeOptionsError.value = true
-  } finally {
-    nodeOptionsLoading.value = false
-  }
-}
-
-const applyFilters = () => {
-  activeFilters.value = { ...filters, keyword: filters.keyword.trim() }
-  ruleList.value = []
-  total.value = 0
-  if (page.value === 1) fetchData()
-  else page.value = 1
-}
-
-const clearFilters = () => {
-  Object.assign(filters, emptyFilters)
-  applyFilters()
 }
 
 const openDialog = (row = null, copy = false) => {
@@ -471,9 +414,7 @@ const openDialog = (row = null, copy = false) => {
     listen_ip: row?.role === 'entry' && row.protocol === 'red' ? '127.0.0.1' : row?.listen_ip || '',
     listen_port: isEdit.value ? row.listen_port : null,
     remark: row?.remark || '',
-    ...targetRoutingFields(row?.role === 'exit' ? row : null),
-    targetList: row?.role === 'exit' && row.targets?.length ? row.targets.map(address => ({ address })) : [{ address: '' }],
-    strategy: row?.role === 'exit' ? row.strategy || 'round' : 'round'
+    ...targetRoutingFields(row?.role === 'exit' ? row : null)
   })
   dialogVisible.value = true
 }
@@ -499,11 +440,8 @@ const handleSubmit = async () => {
       remark: form.remark
     }
     if (form.role) {
-      Object.assign(payload, {
-        role: form.role,
-        targets: form.role === 'exit' && !form.use_original_target ? form.targetList.map(item => item.address.trim()).filter(Boolean) : [],
-        strategy: form.role === 'exit' && !form.use_original_target ? form.strategy : 'round'
-      })
+      payload.role = form.role
+      Object.assign(payload, fixedTargetPayload(form.role === 'exit' ? form : null))
       Object.assign(payload, targetRoutingPayload({ ...form, use_original_target: form.role === 'exit' && form.use_original_target }, {
         legacyClash: savedLegacyClash, originalTarget: savedOriginalTarget, ruleSelection: savedRuleSelection
       }))
@@ -591,24 +529,10 @@ const handleRowCommand = async (row, command) => {
   await runRuleAction(row, deleteRule, '端点已删除')
 }
 
-let refreshTimer
-watch([page, pageSize], () => fetchData())
-onMounted(() => {
-  fetchNodes()
-  fetchData()
-  refreshTimer = setInterval(() => {
-    if (!document.hidden) fetchData(true)
-  }, 5000)
-})
-onBeforeUnmount(() => clearInterval(refreshTimer))
+useInventoryPolling(fetchData)
 </script>
 
 <style scoped>
-.rule-target-list { display: grid; gap: 8px; width: 100%; }
-.rule-target-item { display: flex; align-items: center; gap: 8px; }
-.rule-target-item .el-input { min-width: 0; }
-.rule-target-list > .el-button { justify-self: start; }
-.rule-target-list p { margin-bottom: 0; }
 .rule-panel {
   min-width: 0;
 }
@@ -810,6 +734,7 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
   grid-column: 1 / -1;
 }
 
+.rule-form-grid :deep(.target-hint),
 .rule-form-hint {
   margin: 4px 0 0;
   line-height: 1.45;

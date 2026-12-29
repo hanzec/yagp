@@ -1,7 +1,7 @@
 <template>
   <div class="ops-page">
     <PageActions>
-      <el-button :icon="Refresh" :loading="loading" @click="fetchData">刷新日志</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="fetchData()">刷新日志</el-button>
     </PageActions>
 
     <MetricStrip label="审计记录摘要" :items="summary" />
@@ -47,7 +47,7 @@
           <strong>日志加载失败</strong>
           <p>{{ logList.length ? '下方保留了上次获取的记录。' : '请检查连接后重试。' }}</p>
         </div>
-        <el-button :loading="loading" @click="fetchData">重试</el-button>
+        <el-button :loading="loading" @click="fetchData()">重试</el-button>
       </div>
 
       <div v-if="!logList.length && loading" class="audit-placeholder" role="status">正在读取操作日志…</div>
@@ -169,23 +169,17 @@
 
 <script setup>
 import PanelDialog from '@/components/PanelDialog.vue'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
+import { usePagedInventory } from '@/utils/inventory-list'
 import { Collection, Delete, Document, Refresh, Search, User } from '@element-plus/icons-vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import PageActions from '@/components/PageActions.vue'
 import { getLogList } from '@/api/log'
 
-const logList = ref([])
-const loading = ref(false)
-const listError = ref(false)
-const page = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
-
-const emptyFilters = { username: '', action: '', resource_type: '' }
-const filters = reactive({ ...emptyFilters })
-const activeFilters = ref({ ...emptyFilters })
-const hasFilters = computed(() => Object.values(activeFilters.value).some(Boolean))
+const {
+  items: logList, total, loading, loadError: listError, fetchData,
+  page, pageSize, filters, hasFilters, applyFilters, clearFilters
+} = usePagedInventory(getLogList, { username: '', action: '', resource_type: '' })
 
 const actionLabels = { create: '创建', update: '更新', delete: '删除', start: '启动', stop: '停止', auto_upgrade: '自动升级' }
 const actionClass = { create: 'is-success', update: 'is-warning', delete: 'is-danger', start: 'is-success', stop: 'is-muted', auto_upgrade: 'is-muted' }
@@ -212,39 +206,6 @@ const openRecord = row => {
   selectedRecord.value = row
   recordVisible.value = true
 }
-
-let latestRequest = 0
-const fetchData = async () => {
-  const request = ++latestRequest
-  loading.value = true
-  try {
-    const { data } = await getLogList({ page: page.value, pageSize: pageSize.value, ...activeFilters.value })
-    if (request !== latestRequest) return
-    logList.value = data.list || []
-    total.value = data.total || 0
-    listError.value = false
-  } catch {
-    if (request === latestRequest) listError.value = true
-  } finally {
-    if (request === latestRequest) loading.value = false
-  }
-}
-
-const applyFilters = () => {
-  activeFilters.value = { ...filters, username: filters.username.trim() }
-  logList.value = []
-  total.value = 0
-  if (page.value === 1) fetchData()
-  else page.value = 1
-}
-
-const clearFilters = () => {
-  Object.assign(filters, emptyFilters)
-  applyFilters()
-}
-
-watch([page, pageSize], fetchData)
-onMounted(fetchData)
 </script>
 
 <style scoped>

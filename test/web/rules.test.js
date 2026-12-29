@@ -588,6 +588,26 @@ describe('forwarding rule editor and actions', () => {
     })
   })
 
+  it('keeps a blank target after removing the last address and saves only filled rows', async () => {
+    const exit = { ...relayRule, role: 'exit', targets: ['first.test:53', 'next.test:53'] }
+    getRuleList.mockResolvedValue(result([exit]))
+    const wrapper = mountInventory(Rules)
+    await flushPromises()
+    await wrapper.get('[aria-label="编辑 DNS"]').trigger('click')
+    const dialog = editDialog(wrapper)
+    await dialog.get('[aria-label="移除目标地址 1"]').trigger('click')
+    expect(dialog.get('[aria-label="目标地址 1"]').element.value).toBe('next.test:53')
+    await dialog.get('[aria-label="移除目标地址 1"]').trigger('click')
+    expect(dialog.get('[aria-label="目标地址 1"]').element.value).toBe('')
+    await button(dialog, '添加目标地址').trigger('click')
+    await dialog.get('[aria-label="目标地址 2"]').setValue(' new.test:53 ')
+    await choose(selectField(dialog, 'strategy'), 'fifo')
+    await button(dialog, '保存端点').trigger('click')
+    await flushPromises()
+    expect(updateRule).toHaveBeenCalledExactlyOnceWith(exit.id, expect.objectContaining({ targets: ['new.test:53'], strategy: 'fifo' }))
+    expect(exit.targets).toEqual(['first.test:53', 'next.test:53'])
+  })
+
   it.each(['0.0.0.0', '::'])('accepts %s for an exit listening on all interfaces', async listenIP => {
     const wrapper = mountInventory(Rules)
     await flushPromises()

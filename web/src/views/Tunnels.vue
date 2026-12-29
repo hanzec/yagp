@@ -268,7 +268,7 @@
               <dt>目标类型</dt><dd>{{ exitRouting.use_original_target ? '按原始目标' : '固定目标地址' }}</dd>
               <template v-if="!exitRouting.use_original_target">
                 <dt>目标地址</dt><dd><span v-for="target in selectedExitConfig.targets" :key="target" class="ops-mono">{{ target }}</span></dd>
-                <dt>负载均衡</dt><dd>{{ strategies[selectedExitConfig.strategy] || '轮询' }}</dd>
+                <dt>负载均衡</dt><dd>{{ targetStrategies[selectedExitConfig.strategy] || targetStrategies.round }}</dd>
               </template>
             </dl>
             <TargetRoutingFields v-if="exitRouting.use_original_target" readonly original-target :match-rules="exitRouting.match_rules" :ruleset-ids="exitRouting.ruleset_ids" :manual-domains-text="exitRouting.manualDomainsText" />
@@ -288,24 +288,7 @@
               </el-form-item>
               <GostTransportOptions v-model="form.protocol_options" :protocol="form.protocol" :mptcp-supported="mptcpSupported" class="inventory-form-wide" />
               <TargetRoutingFields v-model:original-target="form.use_original_target" v-model:match-rules="form.match_rules" v-model:ruleset-ids="form.ruleset_ids" v-model:manual-domains-text="form.manualDomainsText" />
-              <el-form-item v-if="!form.use_original_target" label="目标地址" prop="targetList" class="inventory-form-wide">
-                <div class="tunnel-target-list">
-                  <div v-for="(item, index) in form.targetList" :key="index" class="tunnel-target-item">
-                    <el-input v-model.trim="item.address" :aria-label="'目标地址 ' + (index + 1)" aria-describedby="tunnel-target-address-help" placeholder="例如 example.com:443 或 192.168.1.10:8080" />
-                    <el-button text type="danger" :icon="Remove" :aria-label="'移除目标地址 ' + (index + 1)" @click="removeTarget(index)" />
-                  </div>
-                  <el-button :icon="Plus" @click="form.targetList.push({ address: '' })">添加目标地址</el-button>
-                  <p id="tunnel-target-address-help" class="tunnel-form-hint ops-muted">填写域名或 IP 与端口。HTTPS 会透传客户端发送的 SNI，无需额外开启。</p>
-                </div>
-              </el-form-item>
-              <el-form-item v-if="!form.use_original_target" label="负载均衡" prop="strategy">
-                <el-select v-model="form.strategy">
-                  <el-option label="轮询" value="round" />
-                  <el-option label="随机" value="rand" />
-                  <el-option label="先进先出" value="fifo" />
-                  <el-option label="哈希" value="hash" />
-                </el-select>
-              </el-form-item>
+              <FixedTargetFields v-if="!form.use_original_target" :form="form" help-id="tunnel-target-address-help" required />
             </div>
           </section>
           <el-form-item v-if="!targetTunnel" label="备注" prop="remark" class="inventory-form-wide">
@@ -342,7 +325,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, reactive, watch, onMounted, onBeforeUnmount } from 'vue'
+import { computed, nextTick, ref, reactive, watch, onMounted } from 'vue'
+import { loadAllPages, useInventoryPolling } from '@/utils/inventory-list'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { appliedRuleConfig, hasTunnelBindings, needsStop, tunnelExitConfig } from '@/utils/rule-state'
@@ -350,15 +334,16 @@ import { connectionMatches, connectionsOf, tunnelPaths, useTunnelInventory } fro
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
 import PanelDialog from '@/components/PanelDialog.vue'
 import TunnelTestDialog from '@/components/TunnelTestDialog.vue'
+import FixedTargetFields from '@/components/FixedTargetFields.vue'
 import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 import { supportedProtocolOptions, tunnelProtocols } from '@/utils/gost-protocols'
-import { isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, usesOriginalTarget } from '@/utils/target-policy'
-import { ArrowDown, Connection, Plus, Remove, Right, Search, VideoPause, VideoPlay, Warning } from '@element-plus/icons-vue'
+import { fixedTargetPayload, isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, targetStrategies, usesOriginalTarget } from '@/utils/target-policy'
+import { ArrowDown, Connection, Plus, Right, Search, VideoPause, VideoPlay, Warning } from '@element-plus/icons-vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import { createTunnel, updateTunnel, deleteTunnel, startTunnel, stopTunnel, testTunnel } from '@/api/tunnel'
-import { getRoutingNodes } from '@/api/node'
+import { useRoutingNodes } from '@/utils/routing-nodes'
 import { getRuleList } from '@/api/rule'
 import { formatEndpoint, mappedConnectEndpoint } from '@/utils/node-address-mapping'
 import { nodeAddresses } from '@/utils/node-display'
@@ -371,10 +356,7 @@ const tunnelStates = {
   stopped: { label: '已停止', icon: VideoPause },
   error: { label: '异常', icon: Warning, tone: 'danger' }
 }
-const strategies = { round: '轮询', rand: '随机', fifo: '先进先出', hash: '哈希' }
-const nodeList = ref([])
-const nodeOptionsLoading = ref(false)
-const nodeOptionsError = ref(false)
+const { nodeList, nodeOptionsLoading, nodeOptionsError, fetchNodes } = useRoutingNodes()
 const entryList = ref([])
 const entryOptionsLoading = ref(false)
 const entryOptionsError = ref(false)
@@ -434,7 +416,7 @@ const submitDisabled = computed(() => (!legacyEdit.value && !metadataOnlyEdit.va
   (!isEdit.value && (loading.value || loadError.value)))
 const dialogTitle = computed(() => isEdit.value ? '编辑隧道' : connectTo.value ? `向隧道 #${connectTo.value.id} 添加连接` : '添加隧道')
 const formRef = ref(null)
-const form = reactive({ name: '', entry_rule_id: null, exit_rule_id: null, protocol: 'tcp', protocol_options: {}, relay_port: null, remark: '', ...targetRoutingFields(), targetList: [{ address: '' }], strategy: 'round' })
+const form = reactive({ name: '', entry_rule_id: null, exit_rule_id: null, protocol: 'tcp', protocol_options: {}, relay_port: null, remark: '', ...targetRoutingFields() })
 let savedProtocolOptions = false
 let savedRelayConfig = null
 let savedOriginalTarget = false
@@ -530,8 +512,6 @@ const formRules = {
     { validator: validateEndpointPair, trigger: 'change' },
     { validator: (_rule, _value, callback) => callback(exitOwnsTargets.value ? targetModeError() : undefined), trigger: 'change' }],
   use_original_target: [{ validator: (_rule, _value, callback) => callback(targetModeError()), trigger: 'change' }],
-  targetList: [{ required: true, validator: (_rule, value, callback) => callback(!form.use_original_target && !value.some(item => item.address.trim())
-    ? new Error('请至少填写一个目标地址') : undefined), trigger: 'blur' }],
   protocol: [{ required: true, message: '请选择协议', trigger: 'change' }],
   relay_port: [{ required: true, message: '请输入 Relay 端口', trigger: 'blur' }]
 }
@@ -541,33 +521,13 @@ watch([entryEntrance, selectedUsesOriginalTarget], () => {
   if (dialogVisible.value && exitOwnsTargets.value) formRef.value?.validateField('exit_rule_id').catch(() => {})
 }, { flush: 'post' })
 
-const removeTarget = index => {
-  form.targetList.splice(index, 1)
-  if (!form.targetList.length) form.targetList.push({ address: '' })
-}
-
-const targetFields = row => {
-  const config = row?.strategy ? row : row?.entry_rule
-  return {
-    ...targetRoutingFields(config),
-    targetList: config?.targets?.length ? config.targets.map(address => ({ address })) : [{ address: '' }],
-    strategy: config?.strategy || 'round'
-  }
-}
+const targetFields = row => targetRoutingFields(row?.strategy ? row : row?.entry_rule)
 
 const fetchEntrances = async () => {
   if (entryOptionsLoading.value) return
   entryOptionsLoading.value = true
   try {
-    const rows = []
-    const size = 100
-    for (let page = 1; ; page++) {
-      const { data } = await getRuleList({ page, pageSize: size })
-      const batch = data.list || []
-      rows.push(...batch)
-      if (rows.length >= data.total || batch.length < size) break
-    }
-    entryList.value = rows
+    entryList.value = await loadAllPages(getRuleList)
     if (form.entry_rule_id && !sourceOptions.value.some(rule => rule.id === form.entry_rule_id)) form.entry_rule_id = null
     if (form.exit_rule_id && !destinationOptions.value.some(rule => rule.id === form.exit_rule_id)) form.exit_rule_id = null
     entryOptionsError.value = false
@@ -575,19 +535,6 @@ const fetchEntrances = async () => {
     entryOptionsError.value = true
   } finally {
     entryOptionsLoading.value = false
-  }
-}
-
-const fetchNodes = async () => {
-  if (nodeOptionsLoading.value) return
-  nodeOptionsLoading.value = true
-  try {
-    nodeList.value = await getRoutingNodes()
-    nodeOptionsError.value = false
-  } catch {
-    nodeOptionsError.value = true
-  } finally {
-    nodeOptionsLoading.value = false
   }
 }
 
@@ -674,8 +621,7 @@ const handleSubmit = async () => {
       Object.assign(payload, { entry_rule_id, exit_rule_id })
       if (!exitOwnsTargets.value) {
         payload.protocol = protocol
-        payload.targets = form.use_original_target ? [] : form.targetList.map(item => item.address.trim()).filter(Boolean)
-        payload.strategy = form.use_original_target ? 'round' : form.strategy
+        Object.assign(payload, fixedTargetPayload(form))
       }
     }
     if (legacyTargetEdit.value) {
@@ -787,15 +733,8 @@ const handleTunnelAction = (action, row) => {
   }
 }
 
-let refreshTimer
-onMounted(() => {
-  fetchNodes()
-  fetchData()
-  refreshTimer = setInterval(() => {
-    if (!document.hidden) fetchData(true)
-  }, 5000)
-})
-onBeforeUnmount(() => clearInterval(refreshTimer))
+onMounted(fetchData)
+useInventoryPolling(fetchData)
 </script>
 
 <style scoped src="../inventory.css"></style>
@@ -836,10 +775,6 @@ onBeforeUnmount(() => clearInterval(refreshTimer))
 .tunnel-policy-summary dt { color: var(--ops-muted); }
 .tunnel-policy-summary dd { margin: 0; overflow-wrap: anywhere; }
 .tunnel-policy-summary dd span { display: block; }
-.tunnel-target-list { display: grid; gap: 8px; width: 100%; }
-.tunnel-target-item { display: flex; align-items: center; gap: 8px; }
-.tunnel-target-item .el-input { min-width: 0; }
-.tunnel-target-list > .el-button { justify-self: start; }
 .tunnel-allowlist-preview { margin: 0; padding: 12px; background: var(--ops-inset); border-radius: var(--ops-radius-inset); }
 .tunnel-allowlist-preview dd { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 0; overflow-wrap: anywhere; }
 
