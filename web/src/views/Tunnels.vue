@@ -338,8 +338,8 @@ import FixedTargetFields from '@/components/FixedTargetFields.vue'
 import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
 import { confirmPanelAction } from '@/utils/panel-dialog'
-import { supportedProtocolOptions, tunnelProtocols } from '@/utils/gost-protocols'
-import { fixedTargetPayload, isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, targetStrategies, usesOriginalTarget } from '@/utils/target-policy'
+import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
+import { fixedTargetPayload, isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, targetStrategies } from '@/utils/target-policy'
 import { ArrowDown, Connection, Plus, Right, Search, VideoPause, VideoPlay, Warning } from '@element-plus/icons-vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import { createTunnel, updateTunnel, deleteTunnel, startTunnel, stopTunnel, testTunnel } from '@/api/tunnel'
@@ -405,24 +405,24 @@ const testResult = ref(null)
 const dialogVisible = ref(false)
 const createStep = ref(1)
 const reviewHeading = ref(null)
-const editId = ref(null)
+const savedTunnel = ref(null)
+const editId = computed(() => savedTunnel.value?.id ?? null)
 const isEdit = computed(() => editId.value !== null)
-const editConnectionCount = ref(0)
+const editConnectionCount = computed(() => savedTunnel.value ? connectionCount(savedTunnel.value) : 0)
 const metadataOnlyEdit = computed(() => editConnectionCount.value > 1)
 const connectTo = ref(null)
-const legacyEdit = ref(false)
+const legacyEdit = computed(() => isEdit.value && !metadataOnlyEdit.value && !savedTunnel.value.entry_rule_id)
 const submitLoading = ref(false)
 const submitDisabled = computed(() => (!legacyEdit.value && !metadataOnlyEdit.value && (entryOptionsLoading.value || entryOptionsError.value)) ||
   (!isEdit.value && (loading.value || loadError.value)))
 const dialogTitle = computed(() => isEdit.value ? '编辑隧道' : connectTo.value ? `向隧道 #${connectTo.value.id} 添加连接` : '添加隧道')
 const formRef = ref(null)
 const form = reactive({ name: '', entry_rule_id: null, exit_rule_id: null, protocol: 'tcp', protocol_options: {}, relay_port: null, remark: '', ...targetRoutingFields() })
-let savedProtocolOptions = false
-let savedRelayConfig = null
-let savedOriginalTarget = false
-let savedLegacyClash = false
-let savedRuleSelection = false
-let savedEntryRuleId = null
+const legacyTargets = row => row?.strategy ? row : row?.entry_rule
+const savedRouting = computed(() => {
+  const row = savedTunnel.value
+  return row?.exit_rule?.role === 'exit' ? row.exit_rule : legacyTargets(row)
+})
 const listenEndpoint = rule => formatEndpoint(rule.listen_ip, rule.listen_port)
 const entranceLabel = rule => `${rule.name} · ${rule.node?.name || '节点 #' + rule.node_id} · ${rule.protocol === 'red' ? '透明转发（HTTP/HTTPS）' : rule.protocol.toUpperCase()} ${listenEndpoint(rule)}`
 const entryEntrance = computed(() => entryList.value.find(rule => rule.id === form.entry_rule_id))
@@ -444,15 +444,15 @@ const groupPreviewTitle = computed(() => {
   if (connectedTunnels.value.length > 1) return `合并至 ${target}`
   return `${isEdit.value ? '保存后并入' : '加入'} ${target}`
 })
-const legacyEntryNode = ref(null)
-const legacyExitNode = ref(null)
-const allowlistAuto = ref(true)
-const savedAllowlistNodeIds = ref([])
-const allowlistSourceNode = computed(() => {
-  const reportedNode = legacyEdit.value ? legacyEntryNode.value : entryEntrance.value?.node
-  const nodeId = legacyEdit.value ? reportedNode?.id : entryEntrance.value?.node_id
-  return nodeList.value.find(node => node.id === nodeId) || reportedNode || (nodeId ? { id: nodeId } : null)
-})
+const allowlistAuto = computed(() => !savedTunnel.value || savedTunnel.value.auto_allowlist === true)
+const savedAllowlistNodeIds = computed(() => savedTunnel.value?.allowlist_node_ids || [])
+const endpointNode = (role, rule) => {
+  const legacy = legacyEdit.value ? savedTunnel.value : null
+  const reported = legacy ? legacy[role + '_node'] : rule?.node
+  const id = legacy ? reported?.id ?? legacy[role + '_node_id'] : rule?.node_id
+  return nodeList.value.find(node => node.id === id) || reported || (id ? { id } : null)
+}
+const allowlistSourceNode = computed(() => endpointNode('entry', entryEntrance.value))
 const allowlistAddresses = computed(() => {
   if (allowlistAuto.value) {
     const node = allowlistSourceNode.value
@@ -460,12 +460,7 @@ const allowlistAddresses = computed(() => {
   }
   return [...new Set(nodeList.value.filter(node => savedAllowlistNodeIds.value.includes(node.id)).flatMap(nodeAddresses))]
 })
-const mptcpSupported = computed(() => {
-  const reportedExitNode = legacyEdit.value ? legacyExitNode.value : exitEntrance.value?.node
-  const exitNodeId = legacyEdit.value ? reportedExitNode?.id : exitEntrance.value?.node_id
-  const exitNode = nodeList.value.find(node => node.id === exitNodeId) || reportedExitNode
-  return exitNode?.mptcp_supported === true
-})
+const mptcpSupported = computed(() => endpointNode('exit', exitEntrance.value)?.mptcp_supported === true)
 const exitOwnsTargets = computed(() => !legacyEdit.value && exitEntrance.value?.role === 'exit')
 const exitRouting = computed(() => targetRoutingFields(selectedExitConfig.value))
 const legacyTargetEdit = computed(() => !legacyEdit.value && !!exitEntrance.value && !exitOwnsTargets.value)
@@ -487,7 +482,8 @@ const targetModeError = () => {
   if (!entryEntrance.value || !exitEntrance.value) return
   const transparent = entryEntrance.value.protocol === 'red'
   const legacySelection = exitOwnsTargets.value ? selectedExitConfig.value.use_clash_ruleset : isLegacyClashSelection(form)
-  const legacyTransparent = savedLegacyClash && legacySelection && entryEntrance.value.id === savedEntryRuleId && entryEntrance.value.protocol === 'tcp' && entryEntrance.value.listen_ip === '127.0.0.1'
+  const legacyTransparent = savedRouting.value?.use_clash_ruleset && legacySelection &&
+    entryEntrance.value.id === savedTunnel.value.entry_rule_id && entryEntrance.value.protocol === 'tcp' && entryEntrance.value.listen_ip === '127.0.0.1'
   if (selectedUsesOriginalTarget.value && !transparent && !legacyTransparent) return new Error('按原始目标需要选择“透明转发（HTTP/HTTPS）”入口')
   if (transparent && !selectedUsesOriginalTarget.value) return new Error('透明转发入口需要选择“按原始目标”的出口')
 }
@@ -517,11 +513,10 @@ const formRules = {
 }
 
 watch([entryEntrance, selectedUsesOriginalTarget], () => {
-  if (dialogVisible.value && legacyTargetEdit.value) formRef.value?.validateField('use_original_target').catch(() => {})
-  if (dialogVisible.value && exitOwnsTargets.value) formRef.value?.validateField('exit_rule_id').catch(() => {})
+  if (!dialogVisible.value || !exitEntrance.value || legacyEdit.value) return
+  const prop = exitOwnsTargets.value ? 'exit_rule_id' : 'use_original_target'
+  formRef.value?.getField(prop)?.validate('change').catch(() => {})
 }, { flush: 'post' })
-
-const targetFields = row => targetRoutingFields(row?.strategy ? row : row?.entry_rule)
 
 const fetchEntrances = async () => {
   if (entryOptionsLoading.value) return
@@ -553,21 +548,8 @@ const clearFilters = () => {
 
 const openDialog = (row = null, tunnel = null) => {
   createStep.value = 1
-  editId.value = row?.id ?? null
-  editConnectionCount.value = row ? connectionCount(row) : 0
+  savedTunnel.value = row
   connectTo.value = tunnel
-  legacyEdit.value = !!row && !metadataOnlyEdit.value && !row.entry_rule_id
-  legacyEntryNode.value = row?.entry_node || (row?.entry_node_id ? { id: row.entry_node_id } : null)
-  legacyExitNode.value = row?.exit_node || (row?.exit_node_id ? { id: row.exit_node_id } : null)
-  allowlistAuto.value = !row || row.auto_allowlist === true
-  savedAllowlistNodeIds.value = row?.allowlist_node_ids || []
-  savedProtocolOptions = !!row && row.exit_rule?.role !== 'exit' && !!Object.keys(row.protocol_options || {}).length
-  savedRelayConfig = row ? { exitRuleId: row.exit_rule_id, protocol: row.protocol, mptcp: row.protocol_options?.mptcp } : null
-  const config = row?.exit_rule?.role === 'exit' ? row.exit_rule : row?.strategy ? row : row?.entry_rule
-  savedOriginalTarget = !!row && usesOriginalTarget(config)
-  savedLegacyClash = !!row && !!config?.use_clash_ruleset
-  savedRuleSelection = !!row && !!(config?.use_clash_ruleset || config?.ruleset_ids?.length || config?.manual_domains?.length)
-  savedEntryRuleId = row?.entry_rule_id ?? null
   Object.assign(form, {
     name: row?.name || '',
     entry_rule_id: row?.entry_rule_id ?? null,
@@ -576,7 +558,7 @@ const openDialog = (row = null, tunnel = null) => {
     protocol_options: row?.exit_rule?.role === 'exit' ? {} : { ...row?.protocol_options },
     relay_port: row?.relay_port ?? null,
     remark: row?.remark || '',
-    ...targetFields(row)
+    ...targetRoutingFields(legacyTargets(row))
   })
   formRef.value?.clearValidate()
   dialogVisible.value = true
@@ -624,15 +606,13 @@ const handleSubmit = async () => {
         Object.assign(payload, fixedTargetPayload(form))
       }
     }
-    if (legacyTargetEdit.value) {
-      Object.assign(payload, targetRoutingPayload(form, {
-        legacyClash: savedLegacyClash, originalTarget: savedOriginalTarget, ruleSelection: savedRuleSelection
+    if (legacyTargetEdit.value) Object.assign(payload, targetRoutingPayload(form, savedRouting.value))
+    if (!metadataOnlyEdit.value && !exitOwnsTargets.value) {
+      const saved = savedTunnel.value?.exit_rule?.role === 'exit' ? null : savedTunnel.value
+      Object.assign(payload, protocolOptionsPayload(form, saved, {
+        sameExit: legacyEdit.value || saved?.exit_rule_id === exit_rule_id,
+        mptcpSupported: mptcpSupported.value
       }))
-    }
-    if (!metadataOnlyEdit.value && !exitOwnsTargets.value && (savedProtocolOptions || Object.keys(form.protocol_options).length)) {
-      payload.protocol_options = supportedProtocolOptions(form.protocol_options, mptcpSupported.value,
-        savedRelayConfig?.protocol === protocol && (legacyEdit.value || savedRelayConfig?.exitRuleId === exit_rule_id)
-          ? savedRelayConfig.mptcp : undefined)
     }
     if (isEdit.value) {
       const { data } = await updateTunnel(editId.value, payload)
@@ -728,7 +708,7 @@ const handleTunnelAction = (action, row) => {
     if (row.exit_rule?.role !== 'exit') {
       form.protocol = row.protocol || 'tcp'
       form.protocol_options = { ...row.protocol_options }
-      Object.assign(form, targetFields(row))
+      Object.assign(form, targetRoutingFields(legacyTargets(row)))
     }
   }
 }

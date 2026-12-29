@@ -6,7 +6,7 @@ import { getRoutingNodes } from '@/api/node'
 import { getGostRulesets } from '@/api/system'
 import request from '@/utils/request'
 import { checkRuleListener, createRule, deleteRule, getRuleList, startRule, stopRule, updateRule } from '@/api/rule'
-import { button, changePage, choose, command, field, mountInventory, result, row, select } from './inventory-fixtures'
+import { button, changePage, choose, command, dialog as editDialog, field, findProtocolOption, mountInventory, result, row, select, selectField } from './inventory-fixtures'
 
 vi.mock('@/api/node', () => ({ getRoutingNodes: vi.fn() }))
 vi.mock('@/api/system', () => ({ getGostRulesets: vi.fn() }))
@@ -31,9 +31,7 @@ const rules = [
   { id: 3, name: 'Relay destination', status: 'error', listen_port: 8080, linked_tunnel_id: 8, tunnel_role: 'exit' },
   { id: 4, name: 'Unlinked port', listen_port: 8081 }
 ]
-const selectField = (wrapper, prop) => field(wrapper, prop).getComponent(ElSelect)
-const editDialog = wrapper => wrapper.get('[role="dialog"]')
-const routingRows = wrapper => wrapper.findAll('.target-rule-table tbody tr[data-rule-type]')
+const routingRows = wrapper => wrapper.findAll('.target-rule-table tbody tr')
 
 beforeEach(() => {
   getGostRulesets.mockResolvedValue({ data: [{ id: 1, name: '旧 Clash 订阅' }, { id: 2, name: '工作域名' }] })
@@ -384,7 +382,7 @@ describe('forwarding rule editor and actions', () => {
     const secondSubscription = routingRows(dialog)[3].getComponent(ElSelect)
     expect(secondSubscription.findAllComponents(ElOption).find(option => option.props('value') === 1).props('disabled')).toBe(true)
     await choose(secondSubscription, 2)
-    expect(routingRows(dialog).map(item => item.attributes('data-rule-type'))).toEqual(['domain', 'domain', 'subscription', 'subscription'])
+    expect(routingRows(dialog).map(item => item.get('td').text())).toEqual(['手动域名', '手动域名', '订阅规则集', '订阅规则集'])
     await button(dialog, '添加手动域名').trigger('click')
     await routingRows(dialog)[4].get('input').setValue('unused.example')
     await routingRows(dialog)[4].get('button').trigger('click')
@@ -487,7 +485,7 @@ describe('forwarding rule editor and actions', () => {
     expect(wrapper.getComponent(ElForm).emitted('validate')).toContainEqual(['ruleset_ids', false, '请选择订阅规则集或填写手动域名'])
   })
 
-  it('maps an old Clash exit to the legacy subscription while preserving its compatibility flag', async () => {
+  it('preserves the old Clash flag on edit and uses an explicit subscription on copy', async () => {
     const exit = { ...relayRule, name: 'Legacy matching exit', role: 'exit', targets: [], use_clash_ruleset: true }
     getRuleList.mockResolvedValue(result([exit]))
     const wrapper = mountInventory(Rules)
@@ -505,6 +503,15 @@ describe('forwarding rule editor and actions', () => {
     expect(payload).not.toHaveProperty('use_original_target')
     expect(payload).not.toHaveProperty('ruleset_ids')
     expect(payload).not.toHaveProperty('manual_domains')
+
+    await command(row(wrapper, exit.name), 'copy')
+    const copy = editDialog(wrapper)
+    await field(copy, 'listen_port').get('input').setValue('9444')
+    await button(copy, '创建端点').trigger('click')
+    await flushPromises()
+    expect(createRule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      use_clash_ruleset: false, use_original_target: true, ruleset_ids: [1], manual_domains: []
+    }))
   })
 
   it('saves explicit WebSocket and TLS options while leaving unrelated protocol fields hidden', async () => {
@@ -519,9 +526,9 @@ describe('forwarding rule editor and actions', () => {
     await field(dialog, 'listen_port').get('input').setValue('9443')
     await dialog.get('input[aria-label="目标地址 1"]').setValue('app.example:443')
     await dialog.get('.gost-transport-options [role="button"]').trigger('click')
-    await dialog.get('[data-protocol-option="path"] input').setValue('/relay')
-    await dialog.get('[data-protocol-option="tls_server_name"] input').setValue('relay.example')
-    expect(dialog.find('[data-protocol-option="max_idle_timeout"]').exists()).toBe(false)
+    await findProtocolOption(dialog, 'path').get('input').setValue('/relay')
+    await findProtocolOption(dialog, 'tls_server_name').get('input').setValue('relay.example')
+    expect(findProtocolOption(dialog, 'max_idle_timeout')).toBeUndefined()
     await button(dialog, '创建端点').trigger('click')
     await flushPromises()
     expect(createRule).toHaveBeenCalledExactlyOnceWith({
@@ -538,8 +545,8 @@ describe('forwarding rule editor and actions', () => {
     await flushPromises()
     await wrapper.get('[aria-label="编辑 WSS exit"]').trigger('click')
     const dialog = editDialog(wrapper)
-    expect(dialog.get('[data-protocol-option="path"] input').element.value).toBe('/saved')
-    await dialog.get('[data-protocol-option="path"] input').setValue('')
+    expect(findProtocolOption(dialog, 'path').get('input').element.value).toBe('/saved')
+    await findProtocolOption(dialog, 'path').get('input').setValue('')
     await button(dialog, '保存端点').trigger('click')
     await flushPromises()
     expect(updateRule).toHaveBeenCalledWith(exit.id, expect.objectContaining({ protocol: 'wss', protocol_options: {} }))
@@ -638,7 +645,7 @@ describe('forwarding rule editor and actions', () => {
     await field(dialog, 'listen_port').get('input').setValue('9443')
     await choose(selectField(dialog, 'protocol'), 'quic')
     await dialog.get('.gost-transport-options [role="button"]').trigger('click')
-    await dialog.get('[data-protocol-option="max_idle_timeout"] input').setValue('45s')
+    await findProtocolOption(dialog, 'max_idle_timeout').get('input').setValue('45s')
     await choose(selectField(dialog, 'use_original_target'), true)
     expect(selectField(dialog, 'match_rules').props('modelValue')).toBe(false)
     expect(dialog.find('input[aria-label="目标地址 1"]').exists()).toBe(false)
@@ -659,7 +666,7 @@ describe('forwarding rule editor and actions', () => {
     await choose(selectField(dialog, 'role'), 'exit')
     await choose(selectField(dialog, 'protocol'), 'mtls')
     await dialog.get('.gost-transport-options [role="button"]').trigger('click')
-    await dialog.get('[data-protocol-option="tls_server_name"] input').setValue('unused.example')
+    await findProtocolOption(dialog, 'tls_server_name').get('input').setValue('unused.example')
     await dialog.get('input[aria-label="目标地址 1"]').setValue('app.example:443')
     await choose(selectField(dialog, 'strategy'), 'rand')
     await choose(selectField(dialog, 'use_original_target'), true)
@@ -692,8 +699,8 @@ describe('forwarding rule editor and actions', () => {
     expect(selectField(dialog, 'listen_ip').get('input').element.disabled).toBe(false)
     expect(field(dialog, 'listen_port').get('input').element.disabled).toBe(false)
     expect(selectField(dialog, 'protocol').props('modelValue')).toBe('wss')
-    expect(dialog.get('[data-protocol-option="path"] input').element.value).toBe('/saved')
-    expect(dialog.get('[data-protocol-option="tls_server_name"] input').element.value).toBe('relay.example')
+    expect(findProtocolOption(dialog, 'path').get('input').element.value).toBe('/saved')
+    expect(findProtocolOption(dialog, 'tls_server_name').get('input').element.value).toBe('relay.example')
     expect(dialog.get('input[aria-label="目标地址 1"]').element.value).toBe('saved.example:443')
     await choose(selectField(dialog, 'protocol'), 'kcp')
     await choose(selectField(dialog, 'listen_ip'), entryNode.ipv4)
@@ -713,8 +720,8 @@ describe('forwarding rule editor and actions', () => {
     expect(selectField(dialog, 'role').props('modelValue')).toBe('exit')
     expect(selectField(dialog, 'role').props('disabled')).toBe(false)
     expect(selectField(dialog, 'protocol').props('modelValue')).toBe('wss')
-    expect(dialog.get('[data-protocol-option="path"] input').element.value).toBe('/saved')
-    expect(dialog.get('[data-protocol-option="tls_server_name"] input').element.value).toBe('relay.example')
+    expect(findProtocolOption(dialog, 'path').get('input').element.value).toBe('/saved')
+    expect(findProtocolOption(dialog, 'tls_server_name').get('input').element.value).toBe('relay.example')
     expect(dialog.get('input[aria-label="目标地址 1"]').element.value).toBe('saved.example:443')
     expect(field(dialog, 'listen_port').get('input').element.value).toBe('')
   })

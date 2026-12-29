@@ -3,9 +3,8 @@ import { ElForm, ElSelect } from 'element-plus'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h, reactive } from 'vue'
 import GostTransportOptions from '@/components/GostTransportOptions.vue'
-import { choose, mountInventory } from './inventory-fixtures'
+import { choose, findProtocolOption as option, mountInventory } from './inventory-fixtures'
 
-const option = (wrapper, id) => wrapper.get(`[data-protocol-option="${id}"]`)
 const toggle = wrapper => wrapper.get('.gost-transport-options [role="button"]')
 
 const mountOptions = (protocol, options = {}, readonly = false, mptcpSupported = false) => mountInventory(defineComponent({
@@ -23,7 +22,7 @@ const mountOptions = (protocol, options = {}, readonly = false, mptcpSupported =
 describe('Gost transport options', () => {
   it('hides Multipath TCP and empty option groups until the exit reports support', () => {
     const wrapper = mountOptions('ohttp', { mptcp: 'true' })
-    expect(wrapper.find('[data-protocol-option="mptcp"]').exists()).toBe(false)
+    expect(option(wrapper, 'mptcp')).toBeUndefined()
     expect(wrapper.find('section[aria-label="连接与监听"]').exists()).toBe(false)
     expect(toggle(wrapper).text()).not.toContain('项已设置')
     expect(wrapper.text()).not.toContain('Multipath TCP')

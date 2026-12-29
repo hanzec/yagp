@@ -1,13 +1,15 @@
 import { flushPromises } from '@vue/test-utils'
 import { ElDropdownItem, ElForm, ElMessage, ElMessageBox, ElOption, ElSelect } from 'element-plus'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createMemoryHistory, createRouter } from 'vue-router'
 import Tunnels from '@/views/Tunnels.vue'
 import { getRoutingNodes } from '@/api/node'
 import { getGostRulesets } from '@/api/system'
 import { getRuleList } from '@/api/rule'
 import { createTunnel, deleteTunnel, getTunnelList, startTunnel, stopTunnel, testTunnel, updateTunnel } from '@/api/tunnel'
-import { button, changePage, choose, command, field, mountInventory as mountInventoryView, result, row, select } from './inventory-fixtures'
+import {
+  button, changePage, choose, command, createTunnelRouter, dialog, field,
+  findProtocolOption, mountInventory as mountInventoryView, result, row, select, selectField
+} from './inventory-fixtures'
 
 vi.mock('@/api/node', () => ({ getRoutingNodes: vi.fn() }))
 vi.mock('@/api/system', () => ({ getGostRulesets: vi.fn() }))
@@ -45,8 +47,7 @@ const udpRelay = {
 }
 const missingRelay = { id: 14, name: 'Unknown relay', entry_node_id: 31, exit_node_id: 32, relay_port: 8443 }
 const tunnels = [relay, udpRelay, { ...missingRelay, id: 15, entry_node_id: 33, name: 'Broken relay', status: 'error' }, missingRelay]
-const dialog = wrapper => wrapper.get('[role="dialog"]')
-const selectField = (wrapper, prop) => field(wrapper, prop).getComponent(ElSelect)
+
 async function createConnection(editor) {
   const next = editor.findAll('button').find(item => item.text().trim() === '下一步')
   if (next) {
@@ -68,14 +69,7 @@ beforeEach(async () => {
   getRuleList.mockResolvedValue(result(entrances))
   getTunnelList.mockResolvedValue(result(tunnels, 32))
   for (const action of [createTunnel, updateTunnel, deleteTunnel, startTunnel, stopTunnel]) action.mockResolvedValue({})
-  router = createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { path: '/tunnels', name: 'Tunnels', component: Tunnels },
-      { path: '/tunnels/:id', name: 'TunnelDetail', component: { render: () => null } }
-    ]
-  })
-  await router.push('/tunnels')
+  router = await createTunnelRouter(Tunnels)
 })
 
 describe('Tunnel management by connected paths', () => {
@@ -510,7 +504,7 @@ describe('Relay tunnel configuration', () => {
     expect(editor.get('.target-routing-summary').text()).toContain('工作域名')
     expect(editor.get('.target-routing-summary').text()).toContain('manual.example')
     expect(editor.get('.target-routing-summary').findAll('table')).toHaveLength(1)
-    expect(editor.get('.target-routing-summary').findAll('tr[data-rule-type]')).toHaveLength(2)
+    expect(editor.get('.target-routing-summary').findAll('tbody tr')).toHaveLength(2)
     expect(editor.get('.target-routing-summary').find('input').exists()).toBe(false)
     await createConnection(editor)
     await flushPromises()
@@ -524,9 +518,9 @@ describe('Relay tunnel configuration', () => {
     await flushPromises()
     await command(row(wrapper, legacy.name), 'edit')
     let editor = dialog(wrapper)
-    expect(editor.get('[data-protocol-option="path"] input').element.value).toBe('/legacy')
-    expect(editor.get('[data-protocol-option="tls_server_name"] input').element.value).toBe('relay.example')
-    await editor.get('[data-protocol-option="path"] input').setValue('/updated')
+    expect(findProtocolOption(editor, 'path').get('input').element.value).toBe('/legacy')
+    expect(findProtocolOption(editor, 'tls_server_name').get('input').element.value).toBe('relay.example')
+    await findProtocolOption(editor, 'path').get('input').setValue('/updated')
     await button(editor, '保存更改').trigger('click')
     await flushPromises()
     expect(updateTunnel).toHaveBeenLastCalledWith(legacy.id, {
@@ -537,8 +531,8 @@ describe('Relay tunnel configuration', () => {
     await command(row(wrapper, legacy.name), 'edit')
     editor = dialog(wrapper)
     await choose(selectField(editor, 'protocol'), 'quic')
-    expect(editor.find('[data-protocol-option="path"]').exists()).toBe(false)
-    expect(editor.get('[data-protocol-option="max_idle_timeout"] input').element.value).toBe('')
+    expect(findProtocolOption(editor, 'path')).toBeUndefined()
+    expect(findProtocolOption(editor, 'max_idle_timeout').get('input').element.value).toBe('')
     await button(editor, '保存更改').trigger('click')
     await flushPromises()
     expect(updateTunnel).toHaveBeenLastCalledWith(legacy.id, {
@@ -582,7 +576,7 @@ describe('Relay tunnel configuration', () => {
     expect(editor.find('input[aria-label="目标地址 1"]').exists()).toBe(false)
     expect(editor.find('#tunnel-protocol').exists()).toBe(false)
     expect(editor.get('.gost-options-summary').text()).toContain('relay.example')
-    expect(editor.find('[data-protocol-option="tls_server_name"]').exists()).toBe(false)
+    expect(findProtocolOption(editor, 'tls_server_name')).toBeUndefined()
     await createConnection(editor)
     await flushPromises()
     expect(createTunnel).toHaveBeenCalledExactlyOnceWith({
@@ -827,9 +821,9 @@ describe('Relay tunnel configuration', () => {
     await choose(selectField(editor, 'use_original_target'), true)
     await choose(selectField(editor, 'match_rules'), true)
     await button(editor, '添加订阅规则集').trigger('click')
-    await choose(editor.get('[data-rule-type="subscription"]').getComponent(ElSelect), 2)
+    await choose(editor.get('.target-rule-table').getComponent(ElSelect), 2)
     await button(editor, '添加手动域名').trigger('click')
-    await editor.get('[data-rule-type="domain"] input').setValue('*.manual.example:443')
+    await editor.get('input[aria-label="手动域名 2"]').setValue('*.manual.example:443')
     await createConnection(editor)
     await flushPromises()
     expect(createTunnel).toHaveBeenCalledExactlyOnceWith({

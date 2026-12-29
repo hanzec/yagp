@@ -171,6 +171,19 @@ describe('Dashboard overview', () => {
     expect(page.findAll('.kpi-value').at(-1).text()).toBe('—')
   })
 
+  it('keeps fractional byte rates and formats large counters with decimal units', async () => {
+    const sample = input => {
+      const exit = { ...resources.traffic.exits[0], input_bytes: input, output_bytes: 1e18 }
+      return { data: { ...resources, traffic: { input_bytes: input, output_bytes: exit.output_bytes, exits: [exit] } } }
+    }
+    getDashboardStats.mockResolvedValueOnce(sample(0)).mockResolvedValueOnce(sample(1))
+    getLogList.mockResolvedValue({ data: { list: [] } })
+    const page = await mountOverview()
+    await flushPromises()
+    await pollOverview()
+    expect(page.findAll('.traffic-metric .ops-mono').map(item => item.text())).toEqual(['1 EB', '0.2 B/s', '0 B/s'])
+  })
+
   it('updates total and exit rates automatically and renders a shared exit once', async () => {
     const nextTraffic = {
       input_bytes: 4_000_000_000,

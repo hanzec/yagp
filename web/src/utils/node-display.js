@@ -36,9 +36,10 @@ function formatGigabytes(bytes) {
   return gigabytes.toFixed(2) + ' GB'
 }
 
-export const formatBytes = (bytes) => {
-  if (!bytes) return '0 B'
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB']
-  const index = Math.min(Math.floor(Math.log10(bytes) / 3), sizes.length - 1)
-  return Number((bytes / 1000 ** index).toFixed(2)) + ' ' + sizes[index]
+const trafficUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB']
+const trafficFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
+
+export function formatBytes(bytes = 0) {
+  const index = Math.min(Math.floor(Math.log10(Math.max(1, bytes)) / 3), trafficUnits.length - 1)
+  return `${trafficFormat.format(bytes / 1000 ** index)} ${trafficUnits[index]}`
 }

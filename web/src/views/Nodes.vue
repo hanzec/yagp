@@ -343,11 +343,12 @@ const nodeMetrics = computed(() => [
 const dialogVisible = ref(false)
 const editingNode = ref(null)
 const isEdit = computed(() => editingNode.value !== null)
-const liveEditingNode = computed(() => {
-  const row = editingNode.value
-  if (detailNode.value?.id === row?.id) return detailNode.value
-  return nodeList.value.find(node => node.id === row?.id) || row
-})
+const currentNode = row => {
+  if (!row) return null
+  if (detailNode.value?.id === row.id) return detailNode.value
+  return nodeList.value.find(node => node.id === row.id) || row
+}
+const liveEditingNode = computed(() => currentNode(editingNode.value))
 const listenAddresses = computed(() => nodeListenAddresses(liveEditingNode.value))
 const settingsTab = ref('basic')
 const submitLoading = ref(false)
@@ -396,11 +397,7 @@ const upgradeDialogVisible = ref(false)
 
 const installDialogVisible = ref(false)
 const currentInstallNode = ref(null)
-const installNode = computed(() => {
-  const row = currentInstallNode.value
-  if (detailNode.value?.id === row?.id) return detailNode.value
-  return nodeList.value.find(node => node.id === row?.id) || row
-})
+const installNode = computed(() => currentNode(currentInstallNode.value))
 const registration = ref(null)
 const installLoading = ref(false)
 const installError = ref('')

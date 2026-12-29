@@ -54,7 +54,7 @@
                 </td>
                 <td v-for="direction in trafficDirections" :key="direction.key">
                   <span class="ops-mono">{{ formatRate(exitRate(exit, direction.key)) }}</span>
-                  <p class="traffic-note">累计 {{ exit.measured ? formatTraffic(exit[direction.key]) : '—' }}</p>
+                  <p class="traffic-note">累计 {{ exit.measured ? formatBytes(exit[direction.key]) : '—' }}</p>
                 </td>
               </tr>
             </tbody>
@@ -178,6 +178,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ArrowRight, Connection, Cpu, DataAnalysis, Document, Monitor, Switch } from '@element-plus/icons-vue'
 import { getLogList } from '@/api/log'
 import { getDashboardStats } from '@/api/stats'
+import { formatBytes } from '@/utils/node-display'
 
 const stats = ref(null)
 const updatedAt = ref(null)
@@ -203,20 +204,12 @@ const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeSt
 const formatCount = (value) => value == null ? '—' : countFormat.format(value)
 const formatTime = (value) => value ? timeFormat.format(new Date(value)) : '—'
 const trafficDirections = [{ key: 'input_bytes', label: '入站' }, { key: 'output_bytes', label: '出站' }]
-const trafficUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB']
-const trafficFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
-
-function formatTraffic(bytes) {
-  const index = Math.min(Math.floor(Math.log10(Math.max(1, bytes)) / 3), trafficUnits.length - 1)
-  return `${trafficFormat.format(bytes / 1000 ** index)} ${trafficUnits[index]}`
-}
-
-const formatRate = (bytes) => bytes == null ? '—' : `${formatTraffic(bytes)}/s`
+const formatRate = (bytes) => bytes == null ? '—' : `${formatBytes(bytes)}/s`
 const traffic = computed(() => stats.value?.traffic)
 const previousExits = computed(() => new Map(previousTraffic.value?.exits.map((exit) => [exit.key, exit])))
 const hasPendingExits = computed(() => traffic.value?.exits.some((exit) => exit.running && !exit.measured))
 const hasMeasuredExits = computed(() => traffic.value?.exits.some((exit) => exit.measured))
-const totalTrafficLabel = (bytes) => traffic.value.exits.length && !hasMeasuredExits.value ? '—' : formatTraffic(bytes)
+const totalTrafficLabel = (bytes) => traffic.value.exits.length && !hasMeasuredExits.value ? '—' : formatBytes(bytes)
 
 function trafficRate(current, previous) {
   return previous == null || current < previous || sampleSeconds.value <= 0 || statsError.value

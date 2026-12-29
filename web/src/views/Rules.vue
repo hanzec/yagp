@@ -276,9 +276,10 @@ import FixedTargetFields from '@/components/FixedTargetFields.vue'
 import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
 import { formatEndpoint, mappedConnectEndpoint } from '@/utils/node-address-mapping'
+import { formatBytes } from '@/utils/node-display'
 import { confirmPanelAction } from '@/utils/panel-dialog'
-import { supportedProtocolOptions, tunnelProtocols } from '@/utils/gost-protocols'
-import { fixedTargetPayload, targetRoutingFields, targetRoutingPayload, usesOriginalTarget } from '@/utils/target-policy'
+import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
+import { fixedTargetPayload, targetRoutingFields, targetRoutingPayload } from '@/utils/target-policy'
 import { ArrowDown, CircleCheck, Plus, Search, Switch, VideoPause, Warning } from '@element-plus/icons-vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import { useRoutingNodes } from '@/utils/routing-nodes'
@@ -316,19 +317,17 @@ const summary = computed(() => {
 })
 
 const dialogVisible = ref(false)
-const editor = ref({ id: null, submitting: false })
-const isEdit = computed(() => editor.value.id != null)
-const boundTunnelCount = ref(0)
+const editor = ref({ saved: null, submitting: false })
+const isEdit = computed(() => editor.value.saved != null)
+const boundTunnelCount = computed(() => {
+  const rule = editor.value.saved
+  return rule && hasTunnelBindings(rule) ? rule.linked_tunnels?.length || 1 : 0
+})
 const restartHint = computed(() => form.role === 'exit'
   ? '共用出口继续使用已生效配置，关联链路全部停止后，下次启动时应用变更。新增连接仅更新来源 IP 白名单。'
   : '新建或启动使用此入口的隧道时，面板会自动重启受影响的运行中隧道以应用变更。重启期间连接可能短暂中断。')
 const endpointRoles = { entry: '入口', exit: '出口' }
 const formRef = ref(null)
-let savedProtocolOptions = false
-let savedRelayConfig = null
-let savedOriginalTarget = false
-let savedLegacyClash = false
-let savedRuleSelection = false
 const form = reactive({
   node_id: '',
   name: '',
@@ -342,9 +341,8 @@ const form = reactive({
 })
 const transparentEntry = computed(() => form.role === 'entry' && form.protocol === 'red')
 
-const editingNode = ref(null)
 const selectedNode = computed(() => nodeList.value.find(item => item.id === form.node_id) ||
-  (editingNode.value?.id === form.node_id ? editingNode.value : undefined))
+  (editor.value.node?.id === form.node_id ? editor.value.node : undefined))
 const selectedConnectEndpoint = computed(() => mappedConnectEndpoint(selectedNode.value, form.listen_ip, form.listen_port))
 const listenAddressOptions = computed(() => {
   const entry = selectedNode.value
@@ -388,23 +386,8 @@ const handleEntryProtocolChange = protocol => {
   if (protocol === 'red') form.listen_ip = '127.0.0.1'
 }
 
-const byteUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
-const formatBytes = (bytes = 0) => {
-  if (!bytes) return '0 B'
-  const index = Math.min(Math.floor(Math.log10(bytes) / 3), byteUnits.length - 1)
-  return Math.round((bytes / 1000 ** index) * 100) / 100 + ' ' + byteUnits[index]
-}
-
 const openDialog = (row = null, copy = false) => {
-  editor.value = { id: row && !copy ? row.id : null, submitting: false }
-  boundTunnelCount.value = isEdit.value && hasTunnelBindings(row) ? row.linked_tunnels?.length || 1 : 0
-  savedProtocolOptions = isEdit.value && !!Object.keys(row.protocol_options || {}).length
-  savedRelayConfig = isEdit.value ? { nodeId: row.node_id, protocol: row.protocol, mptcp: row.protocol_options?.mptcp } : null
-  editingNode.value = row?.node || null
-  savedOriginalTarget = isEdit.value && usesOriginalTarget(row)
-  savedLegacyClash = isEdit.value && !!row.use_clash_ruleset
-  savedRuleSelection = isEdit.value && !!(row.use_clash_ruleset || row.ruleset_ids?.length || row.manual_domains?.length)
-
+  editor.value = { saved: copy ? null : row, node: row?.node, submitting: false }
   Object.assign(form, {
     node_id: row?.node_id || row?.tunnel?.entry_node_id || '',
     name: row ? row.name + (copy ? '-copy' : '') : '',
@@ -442,18 +425,16 @@ const handleSubmit = async () => {
     if (form.role) {
       payload.role = form.role
       Object.assign(payload, fixedTargetPayload(form.role === 'exit' ? form : null))
-      Object.assign(payload, targetRoutingPayload({ ...form, use_original_target: form.role === 'exit' && form.use_original_target }, {
-        legacyClash: savedLegacyClash, originalTarget: savedOriginalTarget, ruleSelection: savedRuleSelection
-      }))
+      Object.assign(payload, targetRoutingPayload({ ...form, use_original_target: form.role === 'exit' && form.use_original_target }, current.saved))
     }
-    if (savedProtocolOptions || Object.keys(form.protocol_options).length) {
-      payload.protocol_options = supportedProtocolOptions(form.protocol_options, selectedNode.value?.mptcp_supported,
-        savedRelayConfig?.nodeId === form.node_id && savedRelayConfig?.protocol === form.protocol ? savedRelayConfig.mptcp : undefined)
-    }
-    if (current.id != null) {
+    Object.assign(payload, protocolOptionsPayload(form, current.saved, {
+      sameExit: current.saved?.node_id === form.node_id,
+      mptcpSupported: selectedNode.value?.mptcp_supported
+    }))
+    if (current.saved) {
       const message = boundTunnelCount.value ? `端点已保存。${restartHint.value}` : '端点已保存'
-      await updateRule(current.id, payload)
-      listenerChecks.delete(current.id)
+      await updateRule(current.saved.id, payload)
+      listenerChecks.delete(current.saved.id)
       ElMessage.success(message)
     } else {
       const result = await createRule(payload)

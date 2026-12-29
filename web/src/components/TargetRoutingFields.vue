@@ -5,7 +5,7 @@
       <table v-if="matchRules" class="target-rule-table" aria-label="分流规则">
         <thead><tr><th scope="col" class="target-rule-type">类型</th><th scope="col">规则内容</th></tr></thead>
         <tbody>
-          <tr v-for="row in rows" :key="row.key" :data-rule-type="row.type">
+          <tr v-for="row in rows" :key="row.key">
             <td data-label="类型">{{ row.type === 'subscription' ? '订阅规则集' : '手动域名' }}</td>
             <td data-label="规则内容" :class="{ 'ops-mono': row.type === 'domain' }">{{ row.type === 'subscription' ? rulesetName(row.value) : row.value }}</td>
           </tr>
@@ -35,7 +35,7 @@
           <table ref="ruleTable" class="target-rule-table" aria-label="分流规则" :aria-describedby="domainsHelpId">
             <thead><tr><th scope="col" class="target-rule-type">类型</th><th scope="col">规则内容</th><th scope="col" class="target-rule-actions">操作</th></tr></thead>
             <tbody>
-              <tr v-for="(row, index) in rows" :key="row.key" :data-rule-key="row.key" :data-rule-type="row.type">
+              <tr v-for="(row, index) in rows" :key="row.key" :data-rule-key="row.key">
                 <td data-label="类型">{{ row.type === 'subscription' ? '订阅规则集' : '手动域名' }}</td>
                 <td data-label="规则内容" class="target-rule-content">
                   <el-select v-if="row.type === 'subscription'" :model-value="row.value" :loading="loading" filterable clearable :aria-label="'订阅规则集 ' + (index + 1)" placeholder="选择订阅规则集" no-data-text="请先在系统设置中添加订阅" @update:model-value="updateRow(row, $event)">

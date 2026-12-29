@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { ElDropdown, ElFormItem, ElMessage, ElMessageBox, ElPagination, ElSelect } from 'element-plus'
 import { defineComponent, h, nextTick } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 
 // Dialog visibility and its slots are all the inventory pages require from the popup.
@@ -34,6 +35,20 @@ afterEach(() => {
 })
 
 export const result = (list = [], total = list.length) => ({ data: { list, total } })
+export const dialog = wrapper => wrapper.get('[role="dialog"]')
+export const selectField = (wrapper, prop) => field(wrapper, prop).getComponent(ElSelect)
+
+export async function createTunnelRouter(view) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/tunnels', name: 'Tunnels', component: view },
+      { path: '/tunnels/:id', name: 'TunnelDetail', component: { render: () => null } }
+    ]
+  })
+  await router.push('/tunnels')
+  return router
+}
 
 export function mountInventory(view, plugins = []) {
   return mount(view, {
@@ -64,6 +79,13 @@ export function field(wrapper, prop) {
   const match = wrapper.findAllComponents(ElFormItem).find(item => item.props('prop') === prop)
   expect(match, `Expected form field "${prop}"`).toBeDefined()
   return match
+}
+
+export function findProtocolOption(wrapper, id) {
+  return wrapper.findAllComponents(ElFormItem).find(item => {
+    const prop = item.props('prop')
+    return Array.isArray(prop) && prop[0] === 'protocol_options' && prop[1] === id
+  })
 }
 
 export async function choose(wrapper, value) {
