@@ -26,29 +26,35 @@ beforeEach(() => {
 describe('panel API contracts', () => {
   const filters = { page: 2, pageSize: 10, status: 'online' }
   const body = { name: 'edge' }
+  const calibration = { input_bytes: 60, output_bytes: 80 }
+  const subscription = { name: 'Office', url: 'https://example.test/rules.yaml' }
+  const signal = new AbortController().signal
   const timeout = { timeout: 25000 }
   const silent = { silentError: true }
 
   it.each([
     ['identity', getUserInfo, 'get', '/auth/info'],
-    ['dashboard', getDashboardStats, 'get', '/dashboard/stats'],
+    ['dashboard', getDashboardStats, 'get', '/dashboard/stats', silent],
     ['audit log', () => getLogList(filters), 'get', '/logs', { params: filters }],
+    ['recent logs', () => getLogList({ page: 1, pageSize: 5 }, silent), 'get', '/logs',
+      { params: { page: 1, pageSize: 5 }, ...silent }],
     ['node list', () => node.getNodeList(filters), 'get', '/nodes', { params: filters }],
     ['node details', () => node.getNode(42), 'get', '/nodes/42', silent],
     ['create node', () => node.createNode(body), 'post', '/nodes', { data: body }],
     ['update node', () => node.updateNode(42, body), 'put', '/nodes/42', { data: body }],
     ['delete node', () => node.deleteNode(42), 'delete', '/nodes/42'],
     ['node config', () => node.getNodeConfig(42), 'get', '/nodes/42/config'],
+    ['calibrate traffic', () => node.calibrateNodeTraffic(42, calibration), 'put', '/nodes/42/traffic',
+      { ...timeout, ...silent, data: calibration }],
     ['registration token', () => node.issueNodeRegistrationToken(42), 'post', '/nodes/42/registration-token', silent],
     ['Gost status', () => node.getGostService(42), 'get', '/nodes/42/gost/service', silent],
-    ['restart Gost', () => node.restartGostService(42), 'post', '/nodes/42/gost/restart', { ...timeout, ...silent }],
+    ['restart Gost', () => node.restartGostService(42), 'post', '/nodes/42/gost/restart', { ...timeout, ...silent, data: null }],
     ['Gost logs', () => node.getGostLogs(42), 'get', '/nodes/42/gost/logs', silent],
     ['nft config preview', () => node.getNodeNftConfig(42), 'get', '/nodes/42/nft', silent],
     ['node firewall status', () => node.getNodeFirewallStatus(42), 'get', '/nodes/42/firewall', silent],
     ['node upgrade status', () => node.getNodeUpgradeStatus(42), 'get', '/nodes/42/upgrade', silent],
-    ['start upgrade', () => node.upgradeNodeComponent(42, 'daemon'), 'post', '/nodes/42/upgrade/daemon', { ...timeout, ...silent }],
+    ['start upgrade', () => node.upgradeNodeComponent(42, 'daemon'), 'post', '/nodes/42/upgrade/daemon', { ...timeout, ...silent, data: null }],
     ['rule list', () => rule.getRuleList(filters), 'get', '/rules', { params: filters }],
-    ['rule details', () => rule.getRule(42), 'get', '/rules/42'],
     ['create rule', () => rule.createRule(body), 'post', '/rules', { data: body }],
     ['check rule listener', () => rule.checkRuleListener(5), 'post', '/rules/5/listener-check', { silentError: true }],
     ['update rule', () => rule.updateRule(42, body), 'put', '/rules/42', { data: body }],
@@ -56,29 +62,39 @@ describe('panel API contracts', () => {
     ['start rule', () => rule.startRule(42), 'post', '/rules/42/start'],
     ['stop rule', () => rule.stopRule(42), 'post', '/rules/42/stop'],
     ['tunnel list', () => tunnel.getTunnelList(filters), 'get', '/tunnels', { params: filters }],
-    ['tunnel details', () => tunnel.getTunnel(42), 'get', '/tunnels/42'],
+    ['tunnel details', () => tunnel.getTunnel(42, signal), 'get', '/tunnels/42', { ...silent, signal }],
+    ['tunnel metrics', () => tunnel.getTunnelMetrics(42, '6h', signal), 'get', '/tunnels/42/metrics',
+      { ...silent, signal, params: { range: '6h' } }],
     ['create tunnel', () => tunnel.createTunnel(body), 'post', '/tunnels', { timeout: 0, data: body }],
     ['update tunnel', () => tunnel.updateTunnel(42, body), 'put', '/tunnels/42', { data: body }],
     ['delete tunnel', () => tunnel.deleteTunnel(42), 'delete', '/tunnels/42'],
     ['start tunnel', () => tunnel.startTunnel(42), 'post', '/tunnels/42/start', { timeout: 0 }],
     ['stop tunnel', () => tunnel.stopTunnel(42), 'post', '/tunnels/42/stop'],
     ['test tunnel', () => tunnel.testTunnel(42), 'post', '/tunnels/42/test', { timeout: 15000, ...silent }],
-    ['settings', system.getSystemConfig, 'get', '/system/config'],
+    ['settings', system.getSystemConfig, 'get', '/system/config', silent],
     ['public settings', system.getPublicSystemConfig, 'get', '/system/public-config'],
-    ['update settings', () => system.updateSystemConfig(body), 'put', '/system/config', { data: body }],
-    ['test email', () => system.sendTestEmail(body), 'post', '/system/email/test', { data: body }],
+    ['update settings', () => system.updateSystemConfig(body), 'put', '/system/config', { ...silent, data: body }],
+    ['test email', () => system.sendTestEmail(body), 'post', '/system/email/test', { ...silent, data: body }],
     ['test Bark', () => system.sendTestBark(body), 'post', '/system/bark/test', { ...silent, data: body }],
     ['backup', system.backupSystem, 'post', '/system/backup', { timeout: 0 }],
-    ['ruleset', system.getGostRuleset, 'get', '/system/gost-ruleset'],
-    ['update ruleset', () => system.updateGostRuleset('https://example.test/rules.yaml', [42]), 'put', '/system/gost-ruleset',
-      { ...timeout, data: { url: 'https://example.test/rules.yaml', node_ids: [42] } }]
+    ['ruleset', system.getGostRuleset, 'get', '/system/gost-ruleset', silent],
+    ['update ruleset', () => system.updateGostRuleset(subscription.url, [42]), 'put', '/system/gost-ruleset',
+      { ...timeout, ...silent, data: { url: subscription.url, node_ids: [42] } }],
+    ['list rulesets', system.getGostRulesets, 'get', '/system/gost-rulesets', silent],
+    ['create ruleset', () => system.createGostRuleset(subscription), 'post', '/system/gost-rulesets',
+      { ...timeout, ...silent, data: subscription }],
+    ['update named ruleset', () => system.updateNamedGostRuleset(42, subscription), 'put', '/system/gost-rulesets/42',
+      { ...timeout, ...silent, data: subscription }],
+    ['delete ruleset', () => system.deleteGostRuleset(42), 'delete', '/system/gost-rulesets/42', silent]
   ])('%s uses the expected method, path and request options', async (_name, call, method, url, expected = {}) => {
     await expect(call()).resolves.toEqual({ code: 0, data: { ok: true } })
     expect(adapter).toHaveBeenCalledTimes(1)
     const [config] = adapter.mock.calls[0]
-    const { data, ...options } = expected
+    const { data, signal: expectedSignal, ...options } = expected
     expect(config).toEqual(expect.objectContaining({ baseURL: '/api/v1', method, url, ...options }))
-    if (data) expect(JSON.parse(config.data)).toEqual(data)
+    if (data === undefined) expect(config.data).toBeUndefined()
+    else expect(JSON.parse(config.data)).toEqual(data)
+    if (expectedSignal) expect(config.signal).toBe(expectedSignal)
   })
 
   it('follows the lightweight node options cursor until the final page', async () => {
@@ -114,12 +130,12 @@ describe('panel request errors', () => {
     expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith(message)
   })
 
-  it('shows the SMTP authentication error from a test email request', async () => {
+  it('passes SMTP authentication errors to the form without redirecting or duplicating the alert', async () => {
     adapter.mockImplementation(config => Promise.reject(new AxiosError('SMTP failure', undefined, config, undefined, {
       status: 401, data: { code: 10405, message: 'SMTP认证失败' }
     })))
-    await expect(system.sendTestEmail({})).rejects.toThrow('SMTP failure')
-    expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith('SMTP认证失败')
+    await expect(system.sendTestEmail({})).rejects.toMatchObject({ response: { data: { message: 'SMTP认证失败' } } })
+    expect(ElMessage.error).not.toHaveBeenCalled()
   })
 
   it('rejects business errors, preserving the message and handling an absent message', async () => {
@@ -128,6 +144,15 @@ describe('panel request errors', () => {
     await expect(node.createNode({ name: 'duplicate' })).rejects.toThrow('端口已占用')
     await expect(node.createNode({ name: 'duplicate' })).rejects.toThrow('请求失败')
     expect(ElMessage.error.mock.calls).toEqual([['端口已占用'], ['请求失败']])
+  })
+
+  it('passes ruleset errors to the inline alert without a duplicate notification', async () => {
+    const message = '选择目标节点前请填写规则集链接'
+    adapter.mockImplementationOnce(config => Promise.reject(new AxiosError('bad request', undefined, config, undefined, {
+      status: 400, data: { message }
+    })))
+    await expect(system.updateGostRuleset('', [42])).rejects.toMatchObject({ response: { data: { message } } })
+    expect(ElMessage.error).not.toHaveBeenCalled()
   })
 
   it('lets silent dialogs handle transport and business failures inline', async () => {

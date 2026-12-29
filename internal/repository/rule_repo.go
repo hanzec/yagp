@@ -39,25 +39,18 @@ func (r *RuleRepository) Update(rule *model.GostRule) error {
 			First(&current, rule.ID).Error; err != nil {
 			return err
 		}
-		if current.NodeID != nil && (rule.NodeID == nil || *rule.NodeID != *current.NodeID) && current.RelayTraffic.ServiceCreatedAt > 0 {
-			history := model.ExitRelayHistory{
-				RuleID: rule.ID, NodeID: *current.NodeID,
-				InputBytes: current.RelayTraffic.InputBytes, OutputBytes: current.RelayTraffic.OutputBytes,
-			}
-			if err := tx.Create(&history).Error; err != nil {
-				return err
-			}
-			// A listener on the destination starts with a new counter checkpoint.
-			if err := tx.Model(rule).UpdateColumns(map[string]any{
-				"relay_counter_id": "", "relay_input_bytes": 0, "relay_output_bytes": 0,
-				"relay_last_input_bytes": 0, "relay_last_output_bytes": 0, "relay_service_created_at": 0,
-			}).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Model(rule).Select("NodeID", "Name", "Role", "Protocol", "ListenIP", "ListenPort", "ProtocolOptions",
+		fields := []string{"NodeID", "Name", "Role", "Protocol", "ListenIP", "ListenPort", "ProtocolOptions",
 			"Targets", "UseClashRuleset", "UseOriginalTarget", "RulesetIDs", "ManualDomains", "Strategy", "EnableTLS",
-			"Remark", "AppliedEndpoint", "UpdatedAt").Updates(rule).Error
+			"Remark", "AppliedEndpoint", "UpdatedAt"}
+		if current.NodeID != nil && (rule.NodeID == nil || *rule.NodeID != *current.NodeID) && current.RelayTraffic.ServiceCreatedAt > 0 {
+			if err := archiveExitTraffic(tx, rule.ID, *current.NodeID, current.RelayTraffic); err != nil {
+				return err
+			}
+			rule.RelayTraffic, rule.RelayCounterID = model.RelayTraffic{}, ""
+			fields = append(fields, "RelayCounterID")
+			fields = append(fields, relayTrafficColumns...)
+		}
+		return tx.Model(rule).Select(fields).Updates(rule).Error
 	})
 }
 
@@ -77,39 +70,14 @@ func (r *RuleRepository) FindByID(id uint) (*model.GostRule, error) {
 }
 
 // List 查询规则列表
-func (r *RuleRepository) List(opt *QueryOption, entryNodeID uint) ([]model.GostRule, int64, error) {
-	var rules []model.GostRule
-	var total int64
-
+func (r *RuleRepository) List(opt *PageQuery, entryNodeID uint) ([]model.GostRule, int64, error) {
 	db := r.DB.Model(&model.GostRule{})
 	if entryNodeID != 0 {
 		db = r.onEntryNode(entryNodeID)
 	}
 
-	// 应用条件过滤
-	db = ApplyConditions(db, opt)
-
-	// 统计总数（包含过滤条件）
-	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	// 预加载节点和隧道
 	db = db.Preload("Node").Preload("Tunnel").Preload("Tunnel.EntryNode").Preload("Tunnel.ExitNode")
-
-	// 默认按创建时间倒序
-	if opt == nil || len(opt.Orders) == 0 {
-		db = db.Order("created_at DESC")
-	}
-
-	// 应用分页
-	db = ApplyPagination(db, opt)
-
-	if err := db.Find(&rules).Error; err != nil {
-		return nil, 0, err
-	}
-
-	return rules, total, nil
+	return listPage[model.GostRule](db, opt)
 }
 
 func (r *RuleRepository) onEntryNode(nodeID uint) *gorm.DB {
@@ -185,10 +153,11 @@ func (r *RuleRepository) UpdateObserverID(id uint, observerID string) error {
 	return r.UpdateField(&model.GostRule{}, id, "observer_id", observerID)
 }
 
-// StopByNodeID 停止指定节点的所有规则
+// StopByNodeID 停止该节点的直连规则及经过该节点的隧道规则。
 func (r *RuleRepository) StopByNodeID(nodeID uint) error {
 	return r.DB.Model(&model.GostRule{}).
-		Where("node_id = ? AND status = ?", nodeID, model.RuleStatusRunning).
+		Where("status = ?", model.RuleStatusRunning).
+		Where("node_id = ? OR tunnel_id IN (?)", nodeID, tunnelIDsForNode(r.DB, nodeID)).
 		Update("status", model.RuleStatusStopped).Error
 }
 
@@ -213,14 +182,4 @@ func (r *RuleRepository) UpdateTrafficSample(id uint, delta, observed model.Obse
 		return ErrTrafficCounterOverflow
 	}
 	return result.Error
-}
-
-// StopByTunnelIDs 停止指定隧道列表关联的所有规则
-func (r *RuleRepository) StopByTunnelIDs(tunnelIDs []uint) error {
-	if len(tunnelIDs) == 0 {
-		return nil
-	}
-	return r.DB.Model(&model.GostRule{}).
-		Where("tunnel_id IN ? AND status = ?", tunnelIDs, model.RuleStatusRunning).
-		Update("status", model.RuleStatusStopped).Error
 }

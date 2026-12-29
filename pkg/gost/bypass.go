@@ -62,7 +62,6 @@ func (c *Client) ensureBypass(desired bypassConfig) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return false, fmt.Errorf("Gost 分流白名单更新失败（HTTP %d）", resp.StatusCode)
 	}
@@ -80,7 +79,6 @@ func (c *Client) DeleteNamedTransparentBypass(name string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
 		return fmt.Errorf("删除 Gost 分流白名单失败（HTTP %d）", resp.StatusCode)
 	}

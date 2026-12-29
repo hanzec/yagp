@@ -23,12 +23,12 @@ func TestExitProtocolOptionsReachBothNodesAfterUpdateAndRestart(t *testing.T) {
 		ListenPort: 18002, Targets: []string{"origin.test:443"}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	tunnels := NewTunnelService(db)
-	tunnel, err := tunnels.Create(&dto.CreateTunnelReq{Name: "options", EntryRuleID: source.ID, ExitRuleID: destination.ID,
+	tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "options", EntryRuleID: source.ID, ExitRuleID: destination.ID,
 		Protocol: "tcp", ProtocolOptions: map[string]string{"obsolete_tunnel_option": "ignored"}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	assertOptions := func(wantProtocol string, want map[string]string) {
 		t.Helper()
-		stored, err := tunnels.GetByID(tunnel.ID)
+		stored, err := tunnels.GetGroup(tunnel.ID)
 		requireServiceError(t, err, nil)
 		if len(stored.ProtocolOptions) != 0 || !maps.Equal(stored.ExitRule.ProtocolOptions, want) || len(stored.EntryRule.ProtocolOptions) != 0 {
 			t.Fatalf("exit options did not remain authoritative: tunnel=%v exit=%v entry=%v", stored.ProtocolOptions, stored.ExitRule.ProtocolOptions, stored.EntryRule.ProtocolOptions)
@@ -52,38 +52,39 @@ func TestExitProtocolOptionsReachBothNodesAfterUpdateAndRestart(t *testing.T) {
 		}
 	}
 	assertOptions("wss", options)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	// A prior tunnel snapshot must not retain obsolete exit settings after restart.
-	tunnel.ProtocolOptions = map[string]string{"path": "/obsolete", "tls_client_key": "/old/client.key"}
-	requireServiceError(t, db.Model(tunnel).Select("ProtocolOptions").Updates(tunnel).Error, nil)
+	connection := tunnel.GostTunnel
+	connection.ProtocolOptions = map[string]string{"path": "/obsolete", "tls_client_key": "/old/client.key"}
+	requireServiceError(t, db.Model(connection).Select("ProtocolOptions").Updates(connection).Error, nil)
 	options = map[string]string{"path": "/changed", "tls_server_name": "changed.example"}
 	_, err = rules.Update(destination.ID, &dto.UpdateRuleReq{Name: "edited bound exit", Protocol: "wss", ListenPort: destination.ListenPort, ProtocolOptions: options}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	tunnels = NewTunnelService(db)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertOptions("wss", options)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	_, err = rules.Update(destination.ID, &dto.UpdateRuleReq{Name: "new protocol", Protocol: "tcp", ListenPort: destination.ListenPort}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertOptions("tcp", nil)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	replacementOptions := map[string]string{"path": "/replacement"}
 	replacement, err := rules.Create(&dto.CreateRuleReq{Name: "replacement", NodeID: &exit.ID, Role: "exit", Protocol: "ws", ProtocolOptions: replacementOptions,
 		ListenPort: 18003, Targets: []string{"replacement.test:443"}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	_, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "replacement", EntryRuleID: source.ID, ExitRuleID: replacement.ID,
+	_, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "replacement", EntryRuleID: source.ID, ExitRuleID: replacement.ID,
 		ProtocolOptions: map[string]string{"obsolete_tunnel_option": "ignored"}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertOptions("ws", replacementOptions)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	quicOptions := map[string]string{"max_idle_timeout": "37s"}
 	_, err = rules.Update(replacement.ID, &dto.UpdateRuleReq{Name: "QUIC exit", Protocol: "quic", ListenPort: replacement.ListenPort, ProtocolOptions: quicOptions}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertOptions("quic", quicOptions)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 }
 
 func TestLegacyTunnelProtocolOptionsReachBothNodes(t *testing.T) {
@@ -109,21 +110,21 @@ func TestLegacyTunnelProtocolOptionsReachBothNodes(t *testing.T) {
 				req.EntryRuleID, req.ExitRuleID = source.ID, destination.ID
 			}
 			tunnels := NewTunnelService(db)
-			tunnel, err := tunnels.Create(req, testAdmin, testIP, testAgent)
+			tunnel, err := tunnels.CreateGroup(req, testAdmin, testIP, testAgent)
 			requireServiceError(t, err, nil)
 			if endpointBased {
-				requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+				requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 			}
 			tunnels = NewTunnelService(db)
-			requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-			stored, err := tunnels.GetByID(tunnel.ID)
+			requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			stored, err := tunnels.GetGroup(tunnel.ID)
 			requireServiceError(t, err, nil)
 			relay := exitRemote.service(stored.ServiceID)
 			dialer := entryRemote.chain(stored.ChainID).Hops[0].Nodes[0].Dialer
 			if !maps.Equal(stored.ProtocolOptions, options) || relay.Listener.Metadata["ws.path"] != "/legacy" || dialer.Metadata["ws.path"] != "/legacy" || dialer.TLS["serverName"] != "legacy.example" {
 				t.Fatalf("legacy options were lost: saved=%v listener=%+v dialer=%+v", stored.ProtocolOptions, relay.Listener, dialer)
 			}
-			requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 		})
 	}
 }

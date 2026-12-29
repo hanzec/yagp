@@ -66,13 +66,16 @@ func (h *SystemConfigHandler) UpdateConfig(c *gin.Context) {
 
 // TestEmail 发送测试邮件
 func (h *SystemConfigHandler) TestEmail(c *gin.Context) {
-	var req dto.EmailConfigReq
+	var req struct {
+		dto.EmailConfig
+		ToEmail string `json:"toEmail"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, err.Error())
 		return
 	}
 
-	if err := h.systemConfigService.SendTestEmail(c.Request.Context(), &req); err != nil {
+	if err := h.systemConfigService.SendTestEmail(c.Request.Context(), &req.EmailConfig, req.ToEmail); err != nil {
 		response.Error(c, 500, 50001, "发送失败: "+err.Error())
 		return
 	}
@@ -140,23 +143,23 @@ type systemConfigUpdateInput struct {
 
 func (input systemConfigUpdateInput) configRequest() dto.UpdateSystemConfigReq {
 	req := dto.UpdateSystemConfigReq{
-		Email: dto.EmailConfigReq{
+		Email: dto.EmailConfig{
 			Host:      *input.Email.Host,
 			Port:      *input.Email.Port,
 			Username:  *input.Email.Username,
 			Password:  *input.Email.Password,
 			FromEmail: *input.Email.FromEmail,
 		},
-		Config: dto.PanelSettingReq{
+		Config: dto.PanelSettings{
 			SiteTitle: *input.Config.SiteTitle,
 			LogoURL:   *input.Config.LogoURL,
 			Copyright: *input.Config.Copyright,
 		},
-		Log: dto.LogConfigReq{
+		Log: dto.LogConfig{
 			RetentionDays: *input.Log.RetentionDays,
 			Level:         *input.Log.Level,
 		},
-		Backup: dto.BackupConfigReq{
+		Backup: dto.BackupConfig{
 			AutoBackup:     *input.Backup.AutoBackup,
 			RetentionCount: *input.Backup.RetentionCount,
 		},

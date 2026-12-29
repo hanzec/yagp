@@ -1,82 +1,10 @@
 import request from '@/utils/request'
 
-/**
- * 获取规则列表
- */
-export function getRuleList(params) {
-    return request({
-        url: '/rules',
-        method: 'get',
-        params
-    })
-}
-
-/**
- * 获取规则详情
- */
-export function getRule(id) {
-    return request({
-        url: `/rules/${id}`,
-        method: 'get'
-    })
-}
-
-/**
- * 创建规则
- */
-export function createRule(data) {
-    return request({
-        url: '/rules',
-        method: 'post',
-        data
-    })
-}
-
-export function checkRuleListener(id) {
-    return request({
-        url: `/rules/${id}/listener-check`,
-        method: 'post',
-        silentError: true
-    })
-}
-
-/**
- * 更新规则
- */
-export function updateRule(id, data) {
-    return request({
-        url: `/rules/${id}`,
-        method: 'put',
-        data
-    })
-}
-
-/**
- * 删除规则
- */
-export function deleteRule(id) {
-    return request({
-        url: `/rules/${id}`,
-        method: 'delete'
-    })
-}
-
-/**
- * 启动规则
- */
-export function startRule(id) {
-    return request({
-        url: `/rules/${id}/start`,
-        method: 'post'
-    })
-}
-
-/**
- * 停止规则
- */
-export function stopRule(id) {
-    return request({
-        url: `/rules/${id}/stop`,
-        method: 'post'
-    })
-}
+export const getRuleList = params => request.get('/rules', { params })
+export const createRule = data => request.post('/rules', data)
+export const checkRuleListener = id =>
+  request.post(`/rules/${id}/listener-check`, undefined, { silentError: true })
+export const updateRule = (id, data) => request.put(`/rules/${id}`, data)
+export const deleteRule = id => request.delete(`/rules/${id}`)
+export const startRule = id => request.post(`/rules/${id}/start`)
+export const stopRule = id => request.post(`/rules/${id}/stop`)

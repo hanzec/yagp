@@ -15,14 +15,11 @@ import (
 	"yagp/internal/model"
 	"yagp/internal/repository"
 	"yagp/pkg/gost"
-	"yagp/pkg/logger"
 	"yagp/pkg/nodegrpc"
 	"yagp/test/go/streamtest"
 
-	"github.com/glebarez/sqlite"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"gorm.io/gorm"
 )
 
 func TestNodePollingSharesConfigForRecoveryAndRuleSync(t *testing.T) {
@@ -55,40 +52,19 @@ func TestNodePollingSharesConfigForRecoveryAndRuleSync(t *testing.T) {
 }
 
 func TestRuleSyncRetargetsRunningTunnel(t *testing.T) {
-	if err := logger.Init(&logger.Config{Level: "error"}); err != nil {
-		t.Fatal(err)
-	}
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.GostNode{}, &model.GostTunnel{}, &model.GostRule{}); err != nil {
-		t.Fatal(err)
-	}
-
+	db := newServiceTestDB(t)
 	const original = `{"name":"tunnel-1-chain","metadata":{"retries":2},"hops":[{"name":"hop-0","selector":{"strategy":"fifo"},"nodes":[{"name":"exit-relay","addr":"[2001:db8::8]:8443","connector":{"type":"relay","metadata":{"nodelay":true}},"dialer":{"type":"tls","tls":{"serverName":"relay.example"}}}]}]}`
 	updated := strings.Replace(original, "[2001:db8::8]:8443", "[2001:db8::9]:8443", 1)
 	api := &tunnelSyncNode{t: t, chain: json.RawMessage(original)}
 	entry := startServiceTestNode(t, api)
 	exit := model.GostNode{Name: "exit", Address: "2001:db8::8", Port: 39000, IPv6: "2001:db8::8"}
-	for _, node := range []*model.GostNode{&entry, &exit} {
-		if err := db.Create(node).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
+	saveServiceFixtures(t, db, &entry, &exit)
 	// The panel may mark the tunnel stopped when the exit goes offline, even though its chain still exists.
 	tunnels := []model.GostTunnel{
 		{ID: 1, Name: "live chain", EntryNodeID: entry.ID, ExitNodeID: exit.ID, RelayPort: 8449, ChainID: "tunnel-1-chain", Status: model.TunnelStatusStopped},
 		{ID: 2, Name: "absent chain", EntryNodeID: entry.ID, ExitNodeID: exit.ID, RelayPort: 8444, ChainID: "tunnel-2-chain", Status: model.TunnelStatusStopped},
 	}
-	if err := db.Create(&tunnels).Error; err != nil {
-		t.Fatal(err)
-	}
+	saveServiceFixtures(t, db, &tunnels)
 	nodes := repository.NewNodeRepository(db)
 	if err := nodes.UpdateIPs(context.Background(), &exit, "", "2001:db8::9", nil, nil, false); err != nil {
 		t.Fatal(err)

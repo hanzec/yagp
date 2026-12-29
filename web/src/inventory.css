@@ -29,17 +29,6 @@
 .inventory-actions :deep(.el-button) { margin: 0; padding: 0 9px; min-height: 36px; }
 .inventory-actions :deep(.el-button .el-icon) { margin-left: 4px; }
 .inventory-danger { color: var(--ops-danger); }
-.inventory-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px;
-  border-top: 1px solid var(--ops-border);
-  padding: 12px var(--ops-card-padding);
-}
-.inventory-page-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.inventory-page-size { width: 112px; }
 .inventory-state {
   display: grid;
   justify-items: center;
@@ -97,10 +86,7 @@
   .inventory-actions-cell { grid-column: 1 / -1; }
   .inventory-actions :deep(.el-button),
   .inventory-state :deep(.el-button),
-  .inventory-error :deep(.el-button),
-  .inventory-page-controls :deep(.el-select__wrapper),
-  .inventory-page-controls :deep(.el-pagination button),
-  .inventory-page-controls :deep(.el-pager li) { min-height: 44px; }
+  .inventory-error :deep(.el-button) { min-height: 44px; }
   .inventory-cell-label { display: block; color: var(--ops-muted); font-size: var(--ops-text-xs); margin-bottom: 2px; }
 }
 

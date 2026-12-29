@@ -49,6 +49,10 @@ func TestUpgradeStatusRPCReadsPersistedOperation(t *testing.T) {
 		t.Fatalf("status write to nonexistent directory returned %v", err)
 	}
 	path := filepath.Join(dir, upgradeStatusFile)
+	assertRuntimeTestFile(t, path, `{"component":"gost","tag":"v3.3.3","state":"failed","message":"previous version restored"}`+"\n")
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("expected a private upgrade status file (0600), got %v, %v", info, err)
+	}
 	if err := os.WriteFile(path, []byte("corrupt status"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +88,8 @@ func TestUpgradeStatusRPCReportsInstalledHelperAndRunningSystemd(t *testing.T) {
 	t.Setenv("PATH", dir)
 	control := controlServer{config: Config{NodeID: 42, ConfigFile: filepath.Join(dir, "node.yaml")}}
 	state, err := control.GetUpgradeStatus(t.Context(), &emptypb.Empty{})
-	if err != nil || state.GetDaemonVersion() != buildinfo.Version || state.GetUpgradeHelperVersion() != helperVersion ||
+	if err != nil || state.GetSupported() || state.GetRuntimeUpdateRequired() ||
+		state.GetDaemonVersion() != buildinfo.Version || state.GetUpgradeHelperVersion() != helperVersion ||
 		state.GetSystemdVersion() != systemdVersion {
 		t.Fatalf("status with version probes = %v, %v", state, err)
 	}

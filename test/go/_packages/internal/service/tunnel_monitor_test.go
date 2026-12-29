@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"gorm.io/gorm"
 )
 
 type monitorTestNode struct {
@@ -30,6 +31,40 @@ func (n monitorTestNode) StartTunnelProbe(context.Context, *emptypb.Empty) (*nod
 
 func (n monitorTestNode) ProbeTunnel(_ context.Context, req *nodegrpc.TunnelProbeRequest) (*nodegrpc.TunnelProbeReply, error) {
 	return n.probe(req)
+}
+
+func TestTunnelProbeReadsOnlyRunningConnectionsAndNodeSessions(t *testing.T) {
+	db := newServiceTestDB(t)
+	entry := model.GostNode{Name: "entry", Status: model.NodeStatusOnline}
+	exit := model.GostNode{Name: "exit", Status: model.NodeStatusOffline}
+	saveServiceFixtures(t, db, &entry, &exit)
+	running := model.GostTunnel{EntryNodeID: entry.ID, ExitNodeID: exit.ID, Status: model.TunnelStatusRunning,
+		ChainID: "running", ManualDomains: []string{"unused.test"}}
+	stopped := model.GostTunnel{EntryNodeID: exit.ID, ExitNodeID: entry.ID, Status: model.TunnelStatusStopped}
+	saveServiceFixtures(t, db, &running, &stopped)
+
+	queries := &queryCounter{Interface: db.Logger}
+	svc := NewTunnelService(db.Session(&gorm.Session{Logger: queries}))
+	rows, err := svc.tunnelRepo.RunningTunnelsForProbe(t.Context())
+	requireServiceError(t, err, nil)
+	if queries.count != 1 || len(rows) != 1 {
+		t.Fatalf("probe queries = %d, connections = %d, want one of each", queries.count, len(rows))
+	}
+	row := rows[0]
+	if row.ID != running.ID || row.ChainID != running.ChainID || row.ManualDomains != nil {
+		t.Fatal("probe query lost the running chain or loaded unrelated policy data")
+	}
+	if row.EntryNode == nil || row.ExitNode == nil || row.EntryNode.ID != entry.ID || row.ExitNode.ID != exit.ID ||
+		row.EntryNode.Status != entry.Status || row.ExitNode.Status != exit.Status || row.EntryNode.Name != "" || row.ExitNode.Name != "" {
+		t.Fatal("probe query lost node identity or status, or loaded unrelated node details")
+	}
+
+	requireServiceError(t, db.Delete(&exit).Error, nil)
+	rows, err = svc.tunnelRepo.RunningTunnelsForProbe(t.Context())
+	requireServiceError(t, err, nil)
+	if len(rows) != 1 || rows[0].ExitNode != nil || rows[0].EntryNode == nil {
+		t.Fatal("missing exit must still yield an unavailable sample for the running tunnel")
+	}
 }
 
 func TestTunnelMonitorRecordsRelayOutcomeAndIndependentTTL(t *testing.T) {

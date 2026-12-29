@@ -24,29 +24,6 @@ func (r *OperationLogRepository) Create(log *model.OperationLog) error {
 }
 
 // List 查询操作日志列表
-func (r *OperationLogRepository) List(opt *QueryOption) ([]model.OperationLog, int64, error) {
-	var logs []model.OperationLog
-	var total int64
-
-	db := r.DB.Model(&model.OperationLog{})
-
-	// 应用条件过滤
-	db = ApplyConditions(db, opt)
-
-	// 统计总数（包含过滤条件）
-	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	// 默认按时间倒序
-	db = db.Order("created_at DESC")
-
-	// 应用分页
-	db = ApplyPagination(db, opt)
-
-	if err := db.Find(&logs).Error; err != nil {
-		return nil, 0, err
-	}
-
-	return logs, total, nil
+func (r *OperationLogRepository) List(opt *PageQuery) ([]model.OperationLog, int64, error) {
+	return listPage[model.OperationLog](r.DB.Model(&model.OperationLog{}), opt)
 }

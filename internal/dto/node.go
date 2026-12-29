@@ -26,14 +26,7 @@ type CreateNodeReq struct {
 }
 
 // UpdateNodeReq 更新节点请求
-type UpdateNodeReq struct {
-	Name               string              `json:"name" binding:"required,min=1,max=100"` // 节点名称
-	Tags               NodeTags            `json:"tags"`
-	AddressMappings    NodeAddressMappings `json:"address_mappings"`
-	Remark             string              `json:"remark"` // 备注
-	TrafficLimitBytes  *int64              `json:"traffic_limit_bytes" binding:"omitempty,gte=0,lte=9007199254740991"`
-	TrafficResetPeriod *string             `json:"traffic_reset_period" binding:"omitempty,oneof=none daily weekly monthly"`
-}
+type UpdateNodeReq CreateNodeReq
 
 type NodeRegistrationToken struct {
 	Token     string    `json:"token"`
@@ -42,21 +35,15 @@ type NodeRegistrationToken struct {
 
 // NodeListReq 节点列表请求
 type NodeListReq struct {
-	Page     int    `form:"page" binding:"omitempty,min=1"`             // 页码
-	PageSize int    `form:"pageSize" binding:"omitempty,min=1,max=100"` // 每页数量
-	Status   string `form:"status"`                                     // 状态筛选
-	Keyword  string `form:"keyword"`                                    // 关键词搜索
-	Tag      string `form:"tag"`                                        // 标签筛选
+	PageQuery
+	Status  string `form:"status"`  // 状态筛选
+	Keyword string `form:"keyword"` // 关键词搜索
+	Tag     string `form:"tag"`     // 标签筛选
 }
 
 // SetDefaults 设置默认值
 func (r *NodeListReq) SetDefaults() {
-	if r.Page == 0 {
-		r.Page = 1
-	}
-	if r.PageSize == 0 {
-		r.PageSize = 10
-	}
+	r.PageQuery.SetDefaults()
 	r.Tag = strings.TrimSpace(r.Tag)
 }
 

@@ -30,12 +30,12 @@ func NewStatsService(db *gorm.DB) *StatsService {
 
 // DashboardStats 仪表盘统计
 type DashboardStats struct {
-	Nodes    NodeStats        `json:"nodes"`
-	Rules    RuleStats        `json:"rules"`
-	Tunnels  TunnelStats      `json:"tunnels"`
-	Traffic  DashboardTraffic `json:"traffic"`
-	Version  string           `json:"version"`
-	Database string           `json:"database"`
+	Nodes    repository.NodeSummary   `json:"nodes"`
+	Rules    repository.RuleSummary   `json:"rules"`
+	Tunnels  repository.TunnelSummary `json:"tunnels"`
+	Traffic  DashboardTraffic         `json:"traffic"`
+	Version  string                   `json:"version"`
+	Database string                   `json:"database"`
 }
 
 type DashboardTraffic struct {
@@ -50,66 +50,21 @@ type DashboardExitTraffic struct {
 	repository.EndpointExitTraffic
 }
 
-// NodeStats 节点统计
-type NodeStats struct {
-	Total   int64 `json:"total"`
-	Online  int64 `json:"online"`
-	Offline int64 `json:"offline"`
-}
-
-// RuleStats 规则统计
-type RuleStats struct {
-	Total       int64 `json:"total"`
-	Running     int64 `json:"running"`
-	Stopped     int64 `json:"stopped"`
-	ForwardType int64 `json:"forward_type"` // 端口转发类型数量
-	TunnelType  int64 `json:"tunnel_type"`  // 隧道转发类型数量
-}
-
-// TunnelStats 隧道统计
-type TunnelStats struct {
-	Total   int64 `json:"total"`
-	Running int64 `json:"running"`
-	Stopped int64 `json:"stopped"`
-}
-
 // GetDashboardStats 获取仪表盘统计
 func (s *StatsService) GetDashboardStats() (*DashboardStats, error) {
 	stats := &DashboardStats{}
-
-	// 节点统计
-	nodes, err := s.nodeRepo.Summary()
+	var err error
+	stats.Nodes, err = s.nodeRepo.Summary()
 	if err != nil {
 		return nil, err
 	}
-	stats.Nodes = NodeStats{
-		Total:   nodes.Total,
-		Online:  nodes.Online,
-		Offline: nodes.Total - nodes.Online,
-	}
-
-	// 规则统计
-	rules, err := s.ruleRepo.Summary()
+	stats.Rules, err = s.ruleRepo.Summary()
 	if err != nil {
 		return nil, err
 	}
-	stats.Rules = RuleStats{
-		Total:       rules.Total,
-		Running:     rules.Running,
-		Stopped:     rules.Total - rules.Running,
-		ForwardType: rules.ForwardType,
-		TunnelType:  rules.TunnelType,
-	}
-
-	// 隧道统计
-	tunnels, err := s.tunnelRepo.Summary()
+	stats.Tunnels, err = s.tunnelRepo.Summary()
 	if err != nil {
 		return nil, err
-	}
-	stats.Tunnels = TunnelStats{
-		Total:   tunnels.Total,
-		Running: tunnels.Running,
-		Stopped: tunnels.Total - tunnels.Running,
 	}
 	stats.Traffic.Tunnels, err = s.tunnelRepo.ExitTraffic()
 	if err != nil {

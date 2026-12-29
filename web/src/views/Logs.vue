@@ -1,12 +1,12 @@
 <template>
   <div class="ops-page">
     <PageActions>
-      <el-button :icon="Refresh" :loading="loading" @click="fetchData">刷新日志</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="fetchData()">刷新日志</el-button>
     </PageActions>
 
     <MetricStrip label="审计记录摘要" :items="summary" />
 
-    <section class="ops-panel audit-panel" aria-labelledby="audit-title" :aria-busy="loading">
+    <section class="ops-panel list-panel" aria-labelledby="audit-title" :aria-busy="loading">
       <header class="audit-section-head">
         <div class="audit-section-heading">
           <span class="audit-mark"><el-icon aria-hidden="true"><Document /></el-icon></span>
@@ -25,15 +25,13 @@
         <div class="audit-filter">
           <label for="audit-action">操作类型</label>
           <el-select id="audit-action" v-model="filters.action" aria-label="操作类型" placeholder="所有操作" clearable>
-            <el-option v-for="(label, value) in actionLabels" :key="value" :label="label" :value="value" />
+            <el-option v-for="(action, value) in auditActions" :key="value" :label="action.label" :value="value" />
           </el-select>
         </div>
         <div class="audit-filter">
           <label for="audit-resource">资源类型</label>
           <el-select id="audit-resource" v-model="filters.resource_type" aria-label="资源类型" placeholder="所有资源" clearable>
-            <el-option label="节点" value="node" />
-            <el-option label="端点" value="rule" />
-            <el-option label="隧道" value="tunnel" />
+            <el-option v-for="(label, value) in resourceLabels" :key="value" :label="label" :value="value" />
           </el-select>
         </div>
         <div class="audit-filter-actions">
@@ -42,16 +40,16 @@
         </div>
       </form>
 
-      <div v-if="listError" class="audit-error" role="alert">
+      <div v-if="listError" class="list-error" role="alert">
         <div>
           <strong>日志加载失败</strong>
           <p>{{ logList.length ? '下方保留了上次获取的记录。' : '请检查连接后重试。' }}</p>
         </div>
-        <el-button :loading="loading" @click="fetchData">重试</el-button>
+        <el-button :loading="loading" @click="fetchData()">重试</el-button>
       </div>
 
-      <div v-if="!logList.length && loading" class="audit-placeholder" role="status">正在读取操作日志…</div>
-      <div v-else-if="!logList.length && !listError" class="audit-placeholder">
+      <div v-if="!logList.length && loading" class="list-placeholder" role="status">正在读取操作日志…</div>
+      <div v-else-if="!logList.length && !listError" class="list-placeholder">
         <el-icon aria-hidden="true"><Document /></el-icon>
         <strong>{{ hasFilters ? '没有匹配的记录' : '还没有操作记录' }}</strong>
         <p>{{ hasFilters ? '修改筛选条件，或清除筛选查看全部记录。' : '管理员变更与系统自动升级事件会记录在这里。' }}</p>
@@ -60,12 +58,12 @@
 
       <div
         v-if="logList.length"
-        class="ops-table-scroll audit-table-scroll"
+        class="ops-table-scroll list-table-scroll"
         tabindex="0"
         role="region"
         aria-label="操作日志列表"
       >
-        <table class="audit-table" role="table">
+        <table class="list-table" role="table">
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">操作时间</th>
@@ -78,7 +76,7 @@
           <tbody role="rowgroup">
             <tr v-for="row in logList" :key="row.id" role="row">
               <th class="audit-when" scope="row" role="rowheader">
-                <time class="ops-mono" :datetime="row.created_at">{{ formatDate(row.created_at) }}</time>
+                <time class="ops-mono" :datetime="row.created_at">{{ formatDateTime(row.created_at) }}</time>
                 <span class="audit-secondary ops-mono">#{{ row.id }}</span>
               </th>
               <td role="cell" data-label="执行者 / 来源">
@@ -86,9 +84,7 @@
                 <span class="audit-secondary ops-mono">{{ row.ip_address || '—' }}</span>
               </td>
               <td role="cell" data-label="操作">
-                <span class="ops-status" :class="actionClass[row.action] || 'is-muted'">
-                  {{ actionLabels[row.action] || row.action || '—' }}
-                </span>
+                <StatusBadge :state="auditActions[row.action]" :fallback="row.action || '—'" />
               </td>
               <td role="cell" data-label="资源">
                 {{ resourceLabel(row.resource_type) }}
@@ -103,18 +99,15 @@
         </table>
       </div>
 
-      <footer v-if="logList.length || total > 0" class="ops-pagination audit-pagination">
-        <span class="ops-muted">共 {{ total }} 条{{ hasFilters ? '匹配' : '记录' }}</span>
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          :pager-count="5"
-          layout="sizes, prev, pager, next"
-          aria-label="日志列表分页"
-        />
-      </footer>
+      <InventoryPagination
+        v-if="logList.length || total > 0"
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        label="日志"
+      >
+        共 {{ total }} 条{{ hasFilters ? '匹配' : '记录' }}
+      </InventoryPagination>
     </section>
 
     <PanelDialog
@@ -125,7 +118,7 @@
         <dl class="audit-record">
           <div>
             <dt>操作时间</dt>
-            <dd class="ops-mono">{{ formatDate(selectedRecord.created_at) }}</dd>
+            <dd class="ops-mono">{{ formatDateTime(selectedRecord.created_at) }}</dd>
           </div>
           <div>
             <dt>执行者</dt>
@@ -134,9 +127,7 @@
           <div>
             <dt>操作类型</dt>
             <dd>
-              <span class="ops-status" :class="actionClass[selectedRecord.action] || 'is-muted'">
-                {{ actionLabels[selectedRecord.action] || selectedRecord.action || '—' }}
-              </span>
+              <StatusBadge :state="auditActions[selectedRecord.action]" :fallback="selectedRecord.action || '—'" />
             </dd>
           </div>
           <div>
@@ -168,30 +159,27 @@
 </template>
 
 <script setup>
+import StatusBadge from '@/components/StatusBadge.vue'
+import { auditActions } from '@/utils/status'
+import { formatDateTime } from '@/utils/date-time'
 import PanelDialog from '@/components/PanelDialog.vue'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { usePagedInventory } from '@/utils/inventory-list'
 import { Collection, Delete, Document, Refresh, Search, User } from '@element-plus/icons-vue'
+import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import PageActions from '@/components/PageActions.vue'
 import { getLogList } from '@/api/log'
 
-const logList = ref([])
-const loading = ref(false)
-const listError = ref(false)
-const page = ref(1)
-const pageSize = ref(10)
-const total = ref(0)
+const {
+  items: logList, total, loading, loadError: listError, fetchData,
+  page, pageSize, filters, hasFilters, applyFilters, clearFilters
+} = usePagedInventory(getLogList, { username: '', action: '', resource_type: '' })
 
-const emptyFilters = { username: '', action: '', resource_type: '' }
-const filters = reactive({ ...emptyFilters })
-const activeFilters = ref({ ...emptyFilters })
-const hasFilters = computed(() => Object.values(activeFilters.value).some(Boolean))
+onMounted(fetchData)
 
-const actionLabels = { create: '创建', update: '更新', delete: '删除', start: '启动', stop: '停止', auto_upgrade: '自动升级' }
-const actionClass = { create: 'is-success', update: 'is-warning', delete: 'is-danger', start: 'is-success', stop: 'is-muted', auto_upgrade: 'is-muted' }
 const resourceLabels = { node: '节点', rule: '端点', tunnel: '隧道' }
 const resourceLabel = type => resourceLabels[type] || type || '—'
-const formatDate = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 const summary = computed(() => {
   const unavailable = (loading.value || listError.value) && !logList.value.length
   const actors = new Set(logList.value.map(log => log.username).filter(Boolean))
@@ -212,46 +200,11 @@ const openRecord = row => {
   selectedRecord.value = row
   recordVisible.value = true
 }
-
-let latestRequest = 0
-const fetchData = async () => {
-  const request = ++latestRequest
-  loading.value = true
-  try {
-    const { data } = await getLogList({ page: page.value, pageSize: pageSize.value, ...activeFilters.value })
-    if (request !== latestRequest) return
-    logList.value = data.list || []
-    total.value = data.total || 0
-    listError.value = false
-  } catch {
-    if (request === latestRequest) listError.value = true
-  } finally {
-    if (request === latestRequest) loading.value = false
-  }
-}
-
-const applyFilters = () => {
-  activeFilters.value = { ...filters, username: filters.username.trim() }
-  logList.value = []
-  total.value = 0
-  if (page.value === 1) fetchData()
-  else page.value = 1
-}
-
-const clearFilters = () => {
-  Object.assign(filters, emptyFilters)
-  applyFilters()
-}
-
-watch([page, pageSize], fetchData)
-onMounted(fetchData)
 </script>
 
-<style scoped>
-.audit-panel {
-  min-width: 0;
-}
+<style scoped src="../list-table.css"></style>
 
+<style scoped>
 .audit-section-head,
 .audit-section-heading,
 .audit-filter-actions {
@@ -319,53 +272,9 @@ onMounted(fetchData)
   margin-left: 0;
 }
 
-.audit-table-scroll {
-  border-top: 1px solid var(--ops-border);
-}
-
-.audit-table {
-  width: 100%;
-  min-width: 670px;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: var(--ops-text-body);
-}
-
-.audit-table th,
-.audit-table td {
-  padding: 14px 12px;
-  vertical-align: middle;
-  overflow-wrap: anywhere;
-}
-
-.audit-table th:first-child {
-  padding-left: var(--ops-card-padding);
-}
-
-.audit-table th:last-child,
-.audit-table td:last-child {
-  padding-right: var(--ops-card-padding);
-}
-
-.audit-table thead {
-  color: var(--ops-muted);
-  background: var(--ops-inset);
-}
-
-.audit-table thead th {
-  font-size: var(--ops-text-xs);
-  font-weight: var(--ops-weight-semibold);
-  white-space: nowrap;
-}
-
-.audit-table tbody tr + tr {
-  border-top: 1px solid var(--ops-border);
-}
-
-.audit-table tbody tr:hover,
-.audit-table tbody tr:focus-within {
-  background: var(--ops-raised);
-}
+.list-table { --list-table-width: 670px; }
+.list-table th,
+.list-table td { overflow-wrap: anywhere; }
 
 .audit-when {
   min-width: 144px;
@@ -397,58 +306,6 @@ onMounted(fetchData)
   min-height: 28px;
   padding: 2px 0;
   color: var(--ops-accent);
-}
-
-.audit-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 12px var(--ops-card-padding);
-  border-top: 1px solid var(--ops-border);
-  font-size: var(--ops-text-sm);
-}
-
-.audit-pagination :deep(.el-pagination) {
-  max-width: 100%;
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.audit-placeholder {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 36px 16px;
-  border-top: 1px solid var(--ops-border);
-  color: var(--ops-muted);
-  text-align: center;
-}
-
-.audit-placeholder .el-icon {
-  color: var(--ops-accent);
-  font-size: 24px;
-}
-
-.audit-placeholder strong {
-  color: var(--ops-text);
-}
-
-.audit-placeholder p,
-.audit-error p {
-  margin: 0;
-}
-
-.audit-error {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px var(--ops-card-padding);
-  border-top: 1px solid var(--ops-border);
-  color: var(--ops-warning);
-  font-size: var(--ops-text-body);
 }
 
 .audit-record {
@@ -500,56 +357,9 @@ onMounted(fetchData)
 
 @media (max-width: 700px) {
   .audit-section-head,
-  .audit-filters,
-  .audit-pagination,
-  .audit-error {
+  .audit-filters {
     padding-left: var(--ops-card-padding);
     padding-right: var(--ops-card-padding);
-  }
-
-  .audit-table {
-    display: block;
-    min-width: 0;
-  }
-
-  .audit-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .audit-table tbody {
-    display: block;
-  }
-
-  .audit-table tbody tr {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 16px;
-    padding: 14px;
-  }
-
-  .audit-table tbody th,
-  .audit-table tbody td {
-    min-width: 0;
-    max-width: none;
-    padding: 0;
-  }
-
-  .audit-table tbody th:first-child,
-  .audit-table tbody td:last-child {
-    padding: 0;
-  }
-
-  .audit-table td[data-label]::before {
-    display: block;
-    margin-bottom: 4px;
-    color: var(--ops-muted);
-    font-size: var(--ops-text-xs);
-    content: attr(data-label);
   }
 
   .audit-when,
@@ -560,9 +370,7 @@ onMounted(fetchData)
   .audit-detail-cell .el-button,
   .audit-filter-actions .el-button,
   .audit-filters :deep(.el-input__wrapper),
-  .audit-filters :deep(.el-select__wrapper),
-  .audit-pagination :deep(.el-pagination button),
-  .audit-pagination :deep(.el-pager li) {
+  .audit-filters :deep(.el-select__wrapper) {
     min-height: 44px;
   }
 }

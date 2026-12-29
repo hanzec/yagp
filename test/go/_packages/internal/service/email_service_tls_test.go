@@ -33,9 +33,9 @@ func TestSendTestEmailBoundsStalledSMTP(t *testing.T) {
 			requireServiceError(t, listener.SetDeadline(time.Now().Add(3*time.Second)), nil)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			req := &dto.EmailConfigReq{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, FromEmail: "sender@example.test"}
+			req := &dto.EmailConfig{Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port, FromEmail: "sender@example.test"}
 			result := make(chan error, 1)
-			go func() { result <- (&SystemConfigService{}).SendTestEmail(ctx, req) }()
+			go func() { result <- (&SystemConfigService{}).SendTestEmail(ctx, req, "") }()
 			conn, err := listener.Accept()
 			requireServiceError(t, err, nil)
 			defer conn.Close()
@@ -162,10 +162,10 @@ func TestSendTestEmailVerifiesSMTPSCertificate(t *testing.T) {
 			} else {
 				go func() { result <- receiveSMTPSTestMessage(listener, "", false, recipient, "yagp 测试邮件") }()
 			}
-			err = (&SystemConfigService{}).SendTestEmail(t.Context(), &dto.EmailConfigReq{
+			err = (&SystemConfigService{}).SendTestEmail(t.Context(), &dto.EmailConfig{
 				Host: "127.0.0.1", Port: 465, Username: "test-user", Password: "test-password",
-				FromEmail: "sender@example.test", ToEmail: test.recipient,
-			})
+				FromEmail: "sender@example.test",
+			}, test.recipient)
 			if test.wrongHost || test.oldProtocol {
 				requireServiceError(t, err, bizerrors.ErrSMTPConnectFailed)
 			} else {
@@ -204,9 +204,9 @@ func TestSendTestEmailRejectsUntrustedSMTPS(t *testing.T) {
 		_, _ = io.WriteString(server, "554 untrusted test server\r\n")
 		result <- errors.New("client accepted the untrusted SMTP certificate")
 	}()
-	err = (&SystemConfigService{}).SendTestEmail(t.Context(), &dto.EmailConfigReq{
+	err = (&SystemConfigService{}).SendTestEmail(t.Context(), &dto.EmailConfig{
 		Host: "127.0.0.1", Port: 465, Username: "test-user", Password: "test-password", FromEmail: "sender@example.test",
-	})
+	}, "")
 	requireServiceError(t, err, bizerrors.ErrSMTPConnectFailed)
 	if err := <-result; err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestSMTPSMessageAndConnectionLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-			req := &dto.EmailConfigReq{Host: "127.0.0.1", Port: 465, Username: "test-user", Password: "test-password", FromEmail: "sender@example.test"}
+			req := &dto.EmailConfig{Host: "127.0.0.1", Port: 465, Username: "test-user", Password: "test-password", FromEmail: "sender@example.test"}
 			if test.noAuth {
 				req.Username, req.Password = "", ""
 			}

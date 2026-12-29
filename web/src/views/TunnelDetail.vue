@@ -26,7 +26,7 @@
               <el-icon aria-hidden="true"><Connection /></el-icon> 隧道拓扑
             </h2>
             <span class="ops-muted ops-mono">#{{ tunnel.id }}</span>
-            <span class="ops-status" :class="'is-' + tunnelState.tone">{{ tunnelState.label }}</span>
+            <StatusBadge :state="forwardingStates[tunnel.status]" />
           </div>
         </header>
         <TunnelTopology v-if="paths.length > 1" :tunnels="paths" />
@@ -107,13 +107,16 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { forwardingStates } from '@/utils/status'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Connection, Right, TrendCharts } from '@element-plus/icons-vue'
 import { getTunnel, getTunnelMetrics } from '@/api/tunnel'
 import TunnelLatencyChart from '@/components/TunnelLatencyChart.vue'
 import TunnelTopology from '@/components/TunnelTopology.vue'
 import { formatEndpoint, mappedConnectEndpoint } from '@/utils/node-address-mapping'
+import { useInventoryPolling } from '@/utils/inventory-list'
 import { tunnelExitConfig } from '@/utils/rule-state'
 import { connectionsOf, tunnelPaths } from '@/utils/tunnel-inventory'
 
@@ -137,14 +140,7 @@ const metricsError = ref(false)
 const metricsLoading = ref(false)
 let tunnelRequest
 let metricsRequest
-let refreshTimer
 
-const states = {
-  running: { label: '运行中', tone: 'success' },
-  stopped: { label: '已停止', tone: 'muted' },
-  error: { label: '异常', tone: 'danger' }
-}
-const tunnelState = computed(() => states[tunnel.value?.status] || { label: '未知', tone: 'muted' })
 const paths = computed(() => tunnel.value ? tunnelPaths(tunnel.value) : [])
 const connections = computed(() => {
   if (!tunnel.value) return []
@@ -252,16 +248,13 @@ watch([() => route.params.id, range], ([id], [previousId]) => {
   loadMetrics()
 }, { immediate: true })
 
-onMounted(() => {
-  refreshTimer = setInterval(() => {
-    if (document.hidden || tunnelMissing.value) return
-    loadTunnel()
-    loadMetrics()
-  }, 60000)
-})
+useInventoryPolling(() => {
+  if (tunnelMissing.value) return
+  loadTunnel()
+  loadMetrics()
+}, 60_000)
 
 onUnmounted(() => {
-  clearInterval(refreshTimer)
   tunnelRequest?.abort()
   metricsRequest?.abort()
 })

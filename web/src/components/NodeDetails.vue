@@ -2,7 +2,7 @@
   <header class="detail-header">
     <div class="detail-identity">
       <div class="detail-meta">
-        <span class="ops-status" :class="'is-' + (state?.tone || 'muted')">{{ state?.label || '未知' }}</span>
+        <StatusBadge :state="nodeStates[nodeHealthStatus(node)]" />
         <span v-if="node.auto_upgrade_failed" class="ops-status is-danger">自动升级失败</span>
         <span class="detail-chip ops-mono">#{{ node.id }}</span>
         <NodeRegionFlag v-if="node.region" :region="node.region" />
@@ -46,6 +46,7 @@
 </template>
 
 <script setup>
+import StatusBadge from '@/components/StatusBadge.vue'
 import { computed } from 'vue'
 import { Connection, Download, PieChart, Setting } from '@element-plus/icons-vue'
 import NodeGostService from '@/components/NodeGostService.vue'
@@ -55,7 +56,6 @@ import { formatNodeTrafficUsage, nodeHealthStatus, nodeIPs, nodeStates } from '@
 const props = defineProps({ node: { type: Object, required: true } })
 defineEmits(['action'])
 
-const state = computed(() => nodeStates[nodeHealthStatus(props.node)])
 const endpoints = computed(() => [
   { label: '节点 IP', value: props.node.address || '待获取地址' },
   { label: 'IPv4', value: nodeIPs(props.node, 4).join(' · ') || '不支持' },

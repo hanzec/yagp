@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { ElDropdown, ElFormItem, ElMessage, ElMessageBox, ElPagination, ElSelect } from 'element-plus'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h } from 'vue'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 
 // Dialog visibility and its slots are all the inventory pages require from the popup.
@@ -12,11 +13,6 @@ const Dialog = defineComponent({
       ? h('section', { role: 'dialog', 'aria-label': props.title }, [slots.default?.(), slots.footer?.()])
       : null
   }
-})
-
-const Pagination = defineComponent({
-  props: ['currentPage', 'pageSize', 'total'],
-  render: () => h('nav')
 })
 
 enableAutoUnmount(afterEach)
@@ -34,11 +30,25 @@ afterEach(() => {
 })
 
 export const result = (list = [], total = list.length) => ({ data: { list, total } })
+export const dialog = wrapper => wrapper.get('[role="dialog"]')
+export const selectField = (wrapper, prop) => field(wrapper, prop).getComponent(ElSelect)
+
+export async function createTunnelRouter(view) {
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/tunnels', name: 'Tunnels', component: view },
+      { path: '/tunnels/:id', name: 'TunnelDetail', component: { render: () => null } }
+    ]
+  })
+  await router.push('/tunnels')
+  return router
+}
 
 export function mountInventory(view, plugins = []) {
   return mount(view, {
     attachTo: document.body,
-    global: { plugins, stubs: { ElDialog: Dialog, ElPagination: Pagination, RouterLink: RouterLinkStub } }
+    global: { plugins, stubs: { ElDialog: Dialog, RouterLink: RouterLinkStub } }
   })
 }
 
@@ -66,18 +76,28 @@ export function field(wrapper, prop) {
   return match
 }
 
+export function findProtocolOption(wrapper, id) {
+  return wrapper.findAllComponents(ElFormItem).find(item => {
+    const prop = item.props('prop')
+    return Array.isArray(prop) && prop[0] === 'protocol_options' && prop[1] === id
+  })
+}
+
 export async function choose(wrapper, value) {
   wrapper.vm.$emit('update:modelValue', value)
   wrapper.vm.$emit('change', value)
   await flushPromises()
 }
 
-export async function changePage(wrapper, value) {
-  const pagination = wrapper.getComponent(ElPagination)
-  pagination.vm.$emit('update:current-page', value)
-  await nextTick()
-  pagination.vm.$emit('current-change', value)
+export async function nextPage(wrapper) {
+  await wrapper.getComponent(ElPagination).get('button.btn-next').trigger('click')
   await flushPromises()
+}
+
+export async function changePageSize(wrapper, value, label) {
+  const pagination = wrapper.getComponent(ElPagination)
+  expect(pagination.attributes('aria-label')).toBe(label)
+  await choose(pagination.getComponent(ElSelect), value)
 }
 
 export async function command(wrapper, value) {

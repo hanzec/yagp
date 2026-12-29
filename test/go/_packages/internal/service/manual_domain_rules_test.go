@@ -103,7 +103,7 @@ func TestTransparentIngressManualDomainPatternsPersistAndReachBypass(t *testing.
 	requireServiceError(t, err, nil)
 	for range 2 {
 		requireServiceError(t, f.start(), nil)
-		stored, err := f.service.GetByID(f.tunnel.ID)
+		stored, err := f.service.GetGroup(f.tunnel.ID)
 		requireServiceError(t, err, nil)
 		if !slices.Equal(stored.ExitRule.ManualDomains, wantSaved) {
 			t.Fatalf("reloaded exit rule changed manual patterns: %v", stored.ExitRule.ManualDomains)

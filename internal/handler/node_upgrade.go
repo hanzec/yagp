@@ -1,16 +1,14 @@
 package handler
 
 import (
-	"strconv"
-
 	"yagp/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
 
 func (h *NodeHandler) GetUpgrade(c *gin.Context) {
-	id := upgradeNodeID(c)
-	if id == 0 {
+	id, ok := resourceID(c, "节点", 1)
+	if !ok {
 		return
 	}
 	state, err := h.upgradeService.Get(c.Request.Context(), id)
@@ -22,8 +20,8 @@ func (h *NodeHandler) GetUpgrade(c *gin.Context) {
 }
 
 func (h *NodeHandler) StartUpgrade(c *gin.Context) {
-	id := upgradeNodeID(c)
-	if id == 0 {
+	id, ok := resourceID(c, "节点", 1)
+	if !ok {
 		return
 	}
 	state, err := h.upgradeService.Upgrade(c.Request.Context(), id, c.Param("component"))
@@ -33,13 +31,4 @@ func (h *NodeHandler) StartUpgrade(c *gin.Context) {
 	}
 	h.recordOperation(c, id, "请求升级 "+state.GetComponent()+" 到 "+state.GetTargetVersion())
 	response.Success(c, state)
-}
-
-func upgradeNodeID(c *gin.Context) uint {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的节点 ID")
-		return 0
-	}
-	return uint(id)
 }

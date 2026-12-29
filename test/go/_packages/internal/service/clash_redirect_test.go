@@ -34,25 +34,21 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	saveServiceFixtures(t, db, &a, &b)
 	request := &dto.CreateTunnelReq{Name: "transparent", EntryRuleID: a.ID, ExitRuleID: b.ID, UseClashRuleset: true, Strategy: "round"}
 	tunnels := NewTunnelService(db)
-	_, err := tunnels.Create(request, testAdmin, testIP, testAgent)
+	_, err := tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrRuleClashUnavailable)
 	ruleset := model.GostRuleset{ID: gostRulesetID, URL: "https://example.test/rules", Matchers: []string{".old.test"}}
 	saveServiceFixtures(t, db, &ruleset)
-	entryRemote.mu.Lock()
-	entryRemote.reject = map[string]int{"POST /config/bypasses": http.StatusBadGateway}
-	entryRemote.mu.Unlock()
-	_, err = tunnels.Create(request, testAdmin, testIP, testAgent)
+	entryRemote.rejectCommand("POST /config/bypasses", http.StatusBadGateway)
+	_, err = tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrRuleChainCreateFailed)
-	entryRemote.mu.Lock()
-	delete(entryRemote.reject, "POST /config/bypasses")
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("POST /config/bypasses", 0)
 	if got, _ := entryRemote.savedService(); got != 0 {
 		t.Fatal("failed tunnel provisioning persisted Gost config or enabled redirection")
 	}
 	entryRemote.mu.Lock()
 	entryRemote.prepareCode = codes.FailedPrecondition
 	entryRemote.mu.Unlock()
-	_, err = tunnels.Create(request, testAdmin, testIP, testAgent)
+	_, err = tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelTransparentRedirect)
 	entrySaves, _ := entryRemote.savedService()
 	exitSaves, _ := exitRemote.savedService()
@@ -62,7 +58,7 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	entryRemote.mu.Lock()
 	entryRemote.prepareCode, entryRemote.rejectApply = codes.OK, true
 	entryRemote.mu.Unlock()
-	_, err = tunnels.Create(request, testAdmin, testIP, testAgent)
+	_, err = tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelTransparentRedirect)
 	entrySaves, entrySavedService := entryRemote.savedService()
 	exitSaves, exitSavedService := exitRemote.savedService()
@@ -75,7 +71,7 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	entryRemote.mu.Lock()
 	entryRemote.rejectApply = false
 	entryRemote.mu.Unlock()
-	tunnel, err := tunnels.Create(request, testAdmin, testIP, testAgent)
+	tunnel, err := tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	if !tunnel.UseClashRuleset || tunnel.EntryRule.UseClashRuleset {
 		t.Fatal("Clash target configuration must belong to the tunnel, not its source endpoint")
@@ -113,9 +109,7 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	subscriptions := NewGostRulesetService(db)
 	unsaved := make(map[uint]bool)
 	bypassPath := "PUT /config/bypasses/" + gost.TransparentBypassName
-	entryRemote.mu.Lock()
-	entryRemote.reject[bypassPath] = http.StatusBadGateway
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand(bypassPath, http.StatusBadGateway)
 	subscriptions.sync(t.Context(), unsaved)
 	var matchers gost.AdmissionConfig
 	entryRemote.read("/config/bypasses/"+gost.TransparentBypassName, &matchers)
@@ -131,23 +125,21 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	if !reflect.DeepEqual(matchers.Matchers, ruleset.Matchers) || !unsaved[entry.ID] {
 		t.Fatalf("subscription reached the selected entry but must be saved again: %+v, %v", matchers, unsaved)
 	}
-	entryRemote.mu.Lock()
-	delete(entryRemote.reject, "POST /config?format=yaml")
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("POST /config?format=yaml", 0)
 	subscriptions.sync(t.Context(), unsaved)
 	if unsaved[entry.ID] {
 		t.Fatal("retry did not save the changed subscription")
 	}
 	nextHost := "198.51.100.22"
 	base := entryRemote.chain(tunnel.ChainID)
-	NewRuleSyncService(db).syncTunnels(utils.GetGostClient(&entry), entry.ID, []model.GostTunnel{*tunnel},
+	NewRuleSyncService(db).syncTunnels(utils.GetGostClient(&entry), entry.ID, tunnel.Connections,
 		[]gost.ChainConfig{base, clash}, map[uint]*model.GostNode{exit.ID: {Address: nextHost}})
 	active, _, lastRelayHost = entryRemote.redirectStatus()
 	address, _ := entryRemote.chain(clash.Name).TunnelRelayAddress()
 	if !active || lastRelayHost != nextHost || address != nextHost+":10952" {
 		t.Fatalf("changed relay host did not reach nftables and Gost: active=%v nft=%q Gost=%q", active, lastRelayHost, address)
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	active, _, _ = entryRemote.redirectStatus()
 	if active || entryRemote.service(forward.Name).Name != "" || entryRemote.service(docker.Name).Name != "" {
 		t.Fatal("stopping the tunnel left an active redirect or listener")
@@ -245,12 +237,12 @@ func TestClashEntranceUsesSeparateChainAndFollowsExit(t *testing.T) {
 	exit.Name = "exit"
 	saveServiceFixtures(t, db, &entry, &exit)
 	tunnels, rules := NewTunnelService(db), NewRuleService(db)
-	tunnel, err := tunnels.Create(&dto.CreateTunnelReq{
+	tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{
 		Name: "route A to B", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 8443,
 	}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	tunnel, err = tunnels.GetByID(tunnel.ID)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	tunnel, err = tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 
 	request := dto.CreateRuleReq{
@@ -295,7 +287,7 @@ func TestClashEntranceUsesSeparateChainAndFollowsExit(t *testing.T) {
 	}
 	base := entryRemote.chain(tunnel.ChainID)
 	clash := entryRemote.chain(service.Handler.Chain)
-	NewRuleSyncService(db).syncTunnels(utils.GetGostClient(&entry), entry.ID, []model.GostTunnel{*tunnel},
+	NewRuleSyncService(db).syncTunnels(utils.GetGostClient(&entry), entry.ID, tunnel.Connections,
 		[]gost.ChainConfig{base, clash}, map[uint]*model.GostNode{exit.ID: {Address: "198.51.100.20"}})
 	for _, name := range []string{base.Name, clash.Name} {
 		addr, found := entryRemote.chain(name).TunnelRelayAddress()
@@ -303,7 +295,7 @@ func TestClashEntranceUsesSeparateChainAndFollowsExit(t *testing.T) {
 			t.Errorf("updated route %q = %q, %t", name, addr, found)
 		}
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	if entryRemote.chain(service.Handler.Chain).Name != "" {
 		t.Fatal("stopping tunnel did not remove its Clash chain")
 	}

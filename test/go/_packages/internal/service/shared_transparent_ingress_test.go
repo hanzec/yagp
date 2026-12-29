@@ -43,7 +43,7 @@ func TestSharedTransparentIngressUsesRulesBeforeFallback(t *testing.T) {
 	if hosts := ingress.lastRelayHosts; !slices.Contains(hosts, matched.Address) || !slices.Contains(hosts, unmatched.Address) {
 		t.Fatalf("redirect did not include both relay hosts: %v", hosts)
 	}
-	requireServiceError(t, tunnels.Stop(second.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(second.ID, testAdmin, testIP, testAgent), nil)
 	if hosts := ingress.lastRelayHosts; !slices.Equal(hosts, []string{matched.Address}) {
 		t.Fatalf("stopping one tunnel did not keep the survivor's Relay host: %v", hosts)
 	}

@@ -9,9 +9,7 @@
       <section class="service-column" aria-labelledby="gost-status-title" :aria-busy="statusLoading || restarting">
         <div class="service-title">
           <h3 class="ops-subsection-title" id="gost-status-title">Gost</h3>
-          <span v-if="service && !statusError" class="ops-status" :class="online ? 'is-' + statusTone : 'is-muted'" role="status">
-            {{ online ? statusLabel : `节点离线，上次读取为${statusLabel}` }}
-          </span>
+          <StatusBadge v-if="service && !statusError" :state="serviceStatus" role="status" />
         </div>
         <p v-if="statusError" class="gost-error" role="alert">{{ statusError }}</p>
         <dl v-else-if="service" class="service-facts">
@@ -65,7 +63,7 @@
       <section id="node-firewall-status" class="service-column" aria-labelledby="firewall-status-title" :aria-busy="firewallLoading || restarting">
         <div class="service-title">
           <h3 class="ops-subsection-title" id="firewall-status-title">自动防火墙规则</h3>
-          <span v-if="firewall && !restarting" class="ops-status firewall-startup" :class="firewallStartup.tone" role="status">{{ firewallStartup.label }}</span>
+          <StatusBadge v-if="firewall && !restarting" class="firewall-startup" :state="firewallStartup" role="status" />
         </div>
         <p v-if="restarting" class="ops-muted" role="status">Gost 重启后将重新检查防火墙规则。</p>
         <p v-else-if="firewallError" class="gost-error" role="alert">{{ firewallError }}</p>
@@ -74,13 +72,13 @@
             <div><dt>自动放行后端</dt><dd class="ops-mono">{{ firewallBackend }}</dd></div>
             <div v-if="automaticRules">
               <dt>同步状态</dt>
-              <dd><span class="ops-status" :class="firewallSync.tone">{{ firewallSync.label }}</span></dd>
+              <dd><StatusBadge :state="firewallSync" /></dd>
             </div>
             <div v-if="firewall.last_sync"><dt>最近成功同步</dt><dd><time :datetime="firewall.last_sync">{{ formatTime(firewall.last_sync) }}</time></dd></div>
           </dl>
           <p v-if="!automaticRules" class="firewall-reason">
             <el-icon aria-hidden="true"><InfoFilled /></el-icon>
-            <span>{{ firewallDisabledReason }}</span>
+            <span>{{ firewallStartup.reason }}</span>
           </p>
           <p v-else-if="firewallHelp && !firewall.synchronized" class="ops-muted">{{ firewallHelp }}</p>
           <p v-if="firewall.last_error" class="gost-error" role="alert">{{ firewall.last_error }}</p>
@@ -97,7 +95,8 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Document, InfoFilled, Monitor, Refresh, SwitchButton } from '@element-plus/icons-vue'
-import { formatTime } from '@/utils/node-display'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { formatDateTime, formatTime } from '@/utils/date-time'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 import { getGostLogs, getGostService, getNodeFirewallStatus, restartGostService } from '@/api/node'
 
@@ -118,38 +117,39 @@ const statusError = ref('')
 const logsError = ref('')
 const restartError = ref('')
 
-const statusLabels = {
-  active: '运行中', inactive: '未运行', failed: '失败',
-  activating: '正在启动', deactivating: '正在停止', reloading: '正在重新加载'
+const serviceStates = {
+  active: { label: '运行中', tone: 'success' },
+  inactive: { label: '未运行' },
+  failed: { label: '失败', tone: 'danger' },
+  activating: { label: '正在启动', tone: 'warning' },
+  deactivating: { label: '正在停止' },
+  reloading: { label: '正在重新加载' }
 }
-const statusLabel = computed(() => statusLabels[service.value?.active_state] || service.value?.active_state || '未知')
-const statusTone = computed(() => ({ active: 'success', failed: 'danger', activating: 'warning' }[service.value?.active_state] || 'muted'))
+const serviceStatus = computed(() => {
+  const state = service.value.active_state
+  const status = serviceStates[state] || { label: state || '未知' }
+  return online.value ? status : { label: `节点离线，上次读取为${status.label}` }
+})
 const priorityLabels = ['紧急', '警报', '严重', '错误', '警告', '通知', '信息', '调试']
-const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' })
-const formatTimestamp = (microseconds) => microseconds ? dateFormatter.format(Number(microseconds) / 1000) : '未知时间'
+const formatTimestamp = (microseconds) => formatDateTime(microseconds ? Number(microseconds) / 1000 : null, '未知时间')
 
 const firewallBackend = computed(() => {
   const backend = firewall.value?.backend
   return backend === 'ufw' ? 'UFW' : backend || '未识别'
 })
 const automaticRules = computed(() => firewall.value?.managed && !firewall.value.disabled_reason)
+const disabledFirewall = (reason, tone = 'warning') => ({ label: '未启用', tone, reason })
 const firewallStartup = computed(() => {
-  if (automaticRules.value) return { label: '已启用', tone: 'is-success' }
-  if (firewall.value?.disabled_reason === 'checking_firewall') return { label: '正在检查', tone: 'is-warning' }
-  if (firewall.value?.disabled_reason === 'waiting_panel') return { label: '等待面板', tone: 'is-muted' }
-  if (firewall.value?.disabled_reason === 'no_exit_endpoint') return { label: '未启用', tone: 'is-muted' }
-  return { label: '未启用', tone: 'is-warning' }
-})
-const firewallDisabledReason = computed(() => {
-  switch (firewall.value?.disabled_reason) {
-    case 'checking_firewall': return '正在重新检查防火墙后端和规则。'
-    case 'no_exit_endpoint': return '节点暂无出口端点。添加后自动启用。'
-    case 'waiting_panel': return '等待面板下发出口端点状态。'
-    case 'explicitly_disabled': return '节点配置将 firewall.enabled 设为 false。'
-    case 'not_configured': return '节点尚未配置自动放行。'
-    case 'invalid_configuration': return '节点的防火墙配置无效。'
-    case 'unsupported_environment': return '当前节点环境不支持自动放行。'
-    default: return '节点未启用自动放行。'
+  if (automaticRules.value) return { label: '已启用', tone: 'success' }
+  switch (firewall.value.disabled_reason) {
+    case 'checking_firewall': return { label: '正在检查', tone: 'warning', reason: '正在重新检查防火墙后端和规则。' }
+    case 'waiting_panel': return { label: '等待面板', reason: '等待面板下发出口端点状态。' }
+    case 'no_exit_endpoint': return disabledFirewall('节点暂无出口端点。添加后自动启用。', 'muted')
+    case 'explicitly_disabled': return disabledFirewall('节点配置将 firewall.enabled 设为 false。')
+    case 'not_configured': return disabledFirewall('节点尚未配置自动放行。')
+    case 'invalid_configuration': return disabledFirewall('节点的防火墙配置无效。')
+    case 'unsupported_environment': return disabledFirewall('当前节点环境不支持自动放行。')
+    default: return disabledFirewall('节点未启用自动放行。')
   }
 })
 const firewallHelp = computed(() => {
@@ -161,10 +161,10 @@ const firewallHelp = computed(() => {
   }
 })
 const firewallSync = computed(() => {
-  if (!firewall.value.supported) return { label: '后端不可用', tone: 'is-danger' }
-  if (firewall.value.synchronized) return { label: '已同步', tone: 'is-success' }
-  if (firewall.value.last_error) return { label: '同步异常', tone: 'is-danger' }
-  return { label: '待同步', tone: 'is-warning' }
+  if (!firewall.value.supported) return { label: '后端不可用', tone: 'danger' }
+  if (firewall.value.synchronized) return { label: '已同步', tone: 'success' }
+  if (firewall.value.last_error) return { label: '同步异常', tone: 'danger' }
+  return { label: '待同步', tone: 'warning' }
 })
 
 const readLogs = async () => {

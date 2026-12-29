@@ -35,24 +35,24 @@
     <MetricStrip v-if="!detailId" label="节点统计" :items="nodeMetrics" />
 
     <section v-if="!detailId" ref="inventoryPanel" class="ops-panel inventory-panel" aria-labelledby="node-inventory-title">
-      <InventoryToolbar filter-label="筛选节点" @submit="handleSearch">
+      <InventoryToolbar filter-label="筛选节点" @submit="applyFilters">
         <template #title>
           <h2 id="node-inventory-title" tabindex="-1">节点清单</h2>
         </template>
         <template #filters>
           <div class="inventory-toolbar-field">
             <label for="node-keyword">节点名称</label>
-            <el-input id="node-keyword" v-model="searchKeyword" aria-label="节点名称" :prefix-icon="Search" clearable placeholder="搜索名称" @clear="handleSearch" />
+            <el-input id="node-keyword" v-model="filters.keyword" aria-label="节点名称" :prefix-icon="Search" clearable placeholder="搜索名称" @clear="applyFilters" />
           </div>
           <div class="inventory-toolbar-field">
             <label for="node-status-filter">健康状态</label>
-            <el-select id="node-status-filter" v-model="searchStatus" aria-label="健康状态" placeholder="全部状态" clearable @change="handleSearch">
+            <el-select id="node-status-filter" v-model="filters.status" aria-label="健康状态" placeholder="全部状态" clearable @change="applyFilters">
               <el-option v-for="(state, status) in nodeStates" :key="status" :label="state.label" :value="status" />
             </el-select>
           </div>
           <div class="inventory-toolbar-field">
             <label for="node-tag-filter">节点标签</label>
-            <el-input id="node-tag-filter" v-model.trim="searchTag" clearable placeholder="按标签筛选" @clear="handleSearch" />
+            <el-input id="node-tag-filter" v-model.trim="filters.tag" clearable placeholder="按标签筛选" @clear="applyFilters" />
           </div>
           <el-button native-type="submit">筛选</el-button>
         </template>
@@ -72,9 +72,9 @@
       </div>
       <div v-else-if="!nodeList.length && !loadError" class="inventory-state">
         <el-icon class="inventory-state-icon" aria-hidden="true"><Monitor /></el-icon>
-        <p>{{ filtered ? '没有匹配的节点' : '尚未添加节点' }}</p>
-        <span class="ops-muted">{{ filtered ? '调整筛选条件后重试。' : '先登记一个 Gost 实例，再生成安装命令。' }}</span>
-        <el-button v-if="filtered" @click="clearFilters">清除筛选</el-button>
+        <p>{{ hasFilters ? '没有匹配的节点' : '尚未添加节点' }}</p>
+        <span class="ops-muted">{{ hasFilters ? '调整筛选条件后重试。' : '先登记一个 Gost 实例，再生成安装命令。' }}</span>
+        <el-button v-if="hasFilters" @click="clearFilters">清除筛选</el-button>
       </div>
       <div v-else-if="nodeList.length" class="ops-table-scroll inventory-scroll" :aria-busy="loading">
         <table class="inventory-table" role="table" aria-labelledby="node-inventory-title">
@@ -124,9 +124,7 @@
               <td role="cell">
                 <span class="inventory-cell-label" aria-hidden="true">状态</span>
                 <div class="inventory-node-statuses">
-                  <span class="ops-status" :class="'is-' + (nodeStates[nodeHealthStatus(node)]?.tone || 'muted')">
-                    {{ nodeStates[nodeHealthStatus(node)]?.label || '未知' }}
-                  </span>
+                  <StatusBadge :state="nodeStates[nodeHealthStatus(node)]" />
                   <span v-if="node.auto_upgrade_failed" class="ops-status is-danger">自动升级失败</span>
                 </div>
               </td>
@@ -149,22 +147,16 @@
         </table>
       </div>
 
-      <div v-if="total" class="ops-pagination inventory-pagination">
-        <span class="ops-muted">共 {{ total }} 个节点</span>
-        <div class="inventory-page-controls">
-          <el-select v-model="pageSize" class="inventory-page-size" aria-label="每页节点数" @change="handleSearch">
-            <el-option v-for="size in [10, 20, 50, 100]" :key="size" :label="size + ' 条/页'" :value="size" />
-          </el-select>
-          <el-pagination
-            v-model:current-page="page"
-            :page-size="pageSize"
-            :total="total"
-            :pager-count="5"
-            layout="prev, pager, next"
-            @current-change="fetchData()"
-          />
-        </div>
-      </div>
+      <InventoryPagination
+        v-if="total"
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        label="节点"
+        separate-size
+      >
+        共 {{ total }} 个节点
+      </InventoryPagination>
     </section>
 
     <PanelDialog
@@ -275,12 +267,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { statusMetrics } from '@/utils/status'
+import { ref, reactive, computed, defineAsyncComponent, nextTick, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, Monitor, Plus, Search } from '@element-plus/icons-vue'
-import { useInventoryList } from '@/utils/inventory-list'
+import { useInventoryPolling, usePagedInventory } from '@/utils/inventory-list'
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
+import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import NodeDetails from '@/components/NodeDetails.vue'
 import NodeRegionFlag from '@/components/NodeRegionFlag.vue'
@@ -289,8 +284,9 @@ import NodeTrafficCalibration from '@/components/NodeTrafficCalibration.vue'
 import PanelDialog from '@/components/PanelDialog.vue'
 import { getNode, getNodeList, createNode, updateNode, issueNodeRegistrationToken, deleteNode, getNodeConfig } from '@/api/node'
 import { getPublicSystemConfig } from '@/api/system'
-import { formatNodeTrafficUsage, formatTime, nodeHealthStatus, nodeListenAddresses, nodeStates } from '@/utils/node-display'
-import { confirmPanelAction } from '@/utils/panel-dialog'
+import { formatTime } from '@/utils/date-time'
+import { formatNodeTrafficUsage, nodeHealthStatus, nodeListenAddresses, nodeStates } from '@/utils/node-display'
+import { confirmPanelDelete } from '@/utils/panel-dialog'
 
 const NodeUpgradeDialog = defineAsyncComponent(() => import('@/components/NodeUpgradeDialog.vue'))
 const NodeUpgradePanel = defineAsyncComponent(() => import('@/components/NodeUpgradePanel.vue'))
@@ -302,7 +298,6 @@ const configTabs = [
   { name: 'chains', label: '转发链' },
   { name: 'observers', label: '观察器' }
 ]
-const GB = 1000 ** 3
 
 defineProps({ headingTarget: { type: Object, default: null } })
 
@@ -321,33 +316,25 @@ const detailNode = ref(null)
 const detailLoading = ref(false)
 const detailError = ref(false)
 
-const page = ref(1)
-const pageSize = ref(10)
-const searchKeyword = ref('')
-const searchStatus = ref('')
-const searchTag = ref('')
-const appliedFilters = ref({ keyword: '', status: '', tag: '' })
-const { items: nodeList, total, loading, loadError, fetchData } = useInventoryList(() =>
-  getNodeList({ page: page.value, pageSize: pageSize.value, ...appliedFilters.value })
-)
-const filtered = computed(() => Boolean(appliedFilters.value.keyword.trim() || appliedFilters.value.status || appliedFilters.value.tag))
+const {
+  items: nodeList, total, loading, loadError, fetchData,
+  page, pageSize, filters, hasFilters, applyFilters, clearFilters
+} = usePagedInventory(getNodeList, { keyword: '', status: '', tag: '' })
 const nodeMetrics = computed(() => [
   { label: '筛选结果', value: total.value, detail: '全部匹配节点', icon: Monitor },
-  ...Object.entries(nodeStates).map(([status, state]) => ({
-    ...state,
-    value: total.value === null ? null : nodeList.value.filter(node => nodeHealthStatus(node) === status).length,
-    detail: '当前页'
-  }))
+  ...statusMetrics(nodeStates, total.value === null ? null : nodeList.value, nodeHealthStatus)
+    .map(state => ({ ...state, detail: '当前页' }))
 ])
 
 const dialogVisible = ref(false)
 const editingNode = ref(null)
 const isEdit = computed(() => editingNode.value !== null)
-const liveEditingNode = computed(() => {
-  const row = editingNode.value
-  if (detailNode.value?.id === row?.id) return detailNode.value
-  return nodeList.value.find(node => node.id === row?.id) || row
-})
+const currentNode = row => {
+  if (!row) return null
+  if (detailNode.value?.id === row.id) return detailNode.value
+  return nodeList.value.find(node => node.id === row.id) || row
+}
+const liveEditingNode = computed(() => currentNode(editingNode.value))
 const listenAddresses = computed(() => nodeListenAddresses(liveEditingNode.value))
 const settingsTab = ref('basic')
 const submitLoading = ref(false)
@@ -356,22 +343,25 @@ const deleting = ref(false)
 const formRef = ref(null)
 const daemonUpgradePanel = ref(null)
 const form = reactive({ name: '', tags: [], remark: '', addressMappings: [], trafficLimitGB: '', trafficResetPeriod: 'none' })
-const originalTrafficLimitBytes = ref(0)
-let originalTrafficResetPeriod = 'none'
-let originalAddressMappings = []
-const originalTrafficLimitGB = computed(() => {
-  const bytes = originalTrafficLimitBytes.value
-  return bytes > 0 ? (bytes / GB).toFixed(9).replace(/\.?0+$/, '') : ''
-})
+
+// Move the decimal point as text so a GB conversion never rounds a byte.
+function formatTrafficLimit(bytes) {
+  if (!bytes) return ''
+  const digits = String(bytes).padStart(10, '0')
+  return (digits.slice(0, -9) + '.' + digits.slice(-9)).replace(/\.?0+$/, '')
+}
+
 const trafficLimitBytes = computed(() => {
   const value = form.trafficLimitGB
-  if (value === originalTrafficLimitGB.value) return originalTrafficLimitBytes.value
   if (!value) return 0
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return null
-  const bytes = Number(value) * GB
-  const rounded = Math.round(bytes)
-  return Number.isSafeInteger(rounded) && (bytes === 0 || rounded > 0) ? rounded : null
+  const [whole, fraction = ''] = value.split('.')
+  const decimals = fraction.replace(/0+$/, '')
+  if (decimals.length > 9) return null
+  const bytes = Number(whole + decimals.padEnd(9, '0'))
+  return Number.isSafeInteger(bytes) ? bytes : null
 })
+
 const rules = {
   name: [{ required: true, message: '请输入节点名称', trigger: 'blur' }],
   tags: [{
@@ -380,8 +370,8 @@ const rules = {
     trigger: 'change'
   }],
   trafficLimitGB: [{
-    validator: () => trafficLimitBytes.value !== null && (isEdit.value || Number.isSafeInteger(trafficLimitBytes.value)),
-    message: '请输入 0 或至少 1 字节且不超过 9007199.254740991 GB 的数值。',
+    validator: () => trafficLimitBytes.value !== null,
+    message: '请输入 0 至 9007199.254740991 GB，精确到整字节（最多 9 位小数）。',
     trigger: 'blur'
   }]
 }
@@ -396,11 +386,7 @@ const upgradeDialogVisible = ref(false)
 
 const installDialogVisible = ref(false)
 const currentInstallNode = ref(null)
-const installNode = computed(() => {
-  const row = currentInstallNode.value
-  if (detailNode.value?.id === row?.id) return detailNode.value
-  return nodeList.value.find(node => node.id === row?.id) || row
-})
+const installNode = computed(() => currentNode(currentInstallNode.value))
 const registration = ref(null)
 const installLoading = ref(false)
 const installError = ref('')
@@ -568,19 +554,6 @@ watch([installDialogVisible, () => installNode.value?.status], ([visible, status
   if (visible && status === 'online') closeOnlineInstall()
 })
 
-const handleSearch = () => {
-  appliedFilters.value = { keyword: searchKeyword.value, status: searchStatus.value, tag: searchTag.value }
-  page.value = 1
-  fetchData()
-}
-
-const clearFilters = () => {
-  searchKeyword.value = ''
-  searchStatus.value = ''
-  searchTag.value = ''
-  handleSearch()
-}
-
 const openDialog = (row = null) => {
   editingNode.value = row
   settingsTab.value = 'basic'
@@ -588,17 +561,14 @@ const openDialog = (row = null) => {
   nodeConfig.value = null
   configLoading.value = false
   configError.value = false
-  originalTrafficLimitBytes.value = row?.traffic_limit_bytes ?? 0
-  originalTrafficResetPeriod = row?.traffic_reset_period || 'none'
-  originalAddressMappings = row?.address_mappings || []
   submitError.value = ''
   Object.assign(form, {
     name: row?.name ?? '',
     tags: [...(row?.tags || [])],
     remark: row?.remark || '',
-    addressMappings: originalAddressMappings.map(mapping => ({ ...mapping, key: Symbol() })),
-    trafficLimitGB: originalTrafficLimitGB.value,
-    trafficResetPeriod: originalTrafficResetPeriod
+    addressMappings: (row?.address_mappings || []).map(mapping => ({ ...mapping, key: Symbol() })),
+    trafficLimitGB: formatTrafficLimit(row?.traffic_limit_bytes),
+    trafficResetPeriod: row?.traffic_reset_period || 'none'
   })
   formRef.value?.clearValidate()
   dialogVisible.value = true
@@ -609,27 +579,12 @@ const handleSubmit = async () => {
   submitLoading.value = true
   submitError.value = ''
   try {
-    const valid = await formRef.value.validate().catch(() => false)
-    if (!valid) return
+    if (!await formRef.value.validate()) return
 
-    const node = { name: form.name, remark: form.remark }
-    const originalTags = editingNode.value?.tags || []
-    if (form.tags.length !== originalTags.length || form.tags.some((tag, index) => tag !== originalTags[index])) {
-      node.tags = form.tags
-    }
-    const addressMappings = form.addressMappings.map(({ listen_ip, connect_ip }) => ({ listen_ip, connect_ip }))
-    if (addressMappings.length !== originalAddressMappings.length || addressMappings.some((mapping, index) =>
-      mapping.listen_ip !== originalAddressMappings[index].listen_ip || mapping.connect_ip !== originalAddressMappings[index].connect_ip)) {
-      node.address_mappings = addressMappings
-    }
-    if (!isEdit.value || trafficLimitBytes.value !== originalTrafficLimitBytes.value) {
-      node.traffic_limit_bytes = trafficLimitBytes.value
-    }
-    if (!isEdit.value || form.trafficResetPeriod !== originalTrafficResetPeriod) {
-      node.traffic_reset_period = form.trafficResetPeriod
-    }
-    if (isEdit.value) {
-      await updateNode(editingNode.value.id, node)
+    const original = editingNode.value
+    const node = nodePayload(original)
+    if (original) {
+      await updateNode(original.id, node)
       ElMessage.success('节点已更新')
     } else {
       const res = await createNode(node)
@@ -646,6 +601,27 @@ const handleSubmit = async () => {
   }
 }
 
+function nodePayload(original) {
+  const node = { name: form.name, remark: form.remark }
+  const originalTags = original?.tags || []
+  if (form.tags.length !== originalTags.length || form.tags.some((tag, index) => tag !== originalTags[index])) {
+    node.tags = form.tags
+  }
+  const originalAddressMappings = original?.address_mappings || []
+  const addressMappings = form.addressMappings.map(({ listen_ip, connect_ip }) => ({ listen_ip, connect_ip }))
+  if (addressMappings.length !== originalAddressMappings.length || addressMappings.some((mapping, index) =>
+    mapping.listen_ip !== originalAddressMappings[index].listen_ip || mapping.connect_ip !== originalAddressMappings[index].connect_ip)) {
+    node.address_mappings = addressMappings
+  }
+  if (!original || trafficLimitBytes.value !== (original.traffic_limit_bytes ?? 0)) {
+    node.traffic_limit_bytes = trafficLimitBytes.value
+  }
+  if (!original || form.trafficResetPeriod !== (original.traffic_reset_period || 'none')) {
+    node.traffic_reset_period = form.trafficResetPeriod
+  }
+  return node
+}
+
 const openCreatedNodeInstall = () => {
   if (!createdInstallNode) return
   const row = createdInstallNode
@@ -657,12 +633,7 @@ const handleDelete = async (row) => {
   if (deleting.value) return
   deleting.value = true
   try {
-    await confirmPanelAction('确定要删除节点「' + row.name + '」吗？', '删除节点', {
-      confirmButtonText: '删除节点',
-      confirmButtonClass: 'el-button--danger',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
+    await confirmPanelDelete('确定要删除节点「' + row.name + '」吗？', '删除节点')
     await deleteNode(row.id)
     ElMessage.success('节点已删除')
     dialogVisible.value = false
@@ -731,14 +702,8 @@ watch([() => detailNode.value?.id, () => route.hash], ([id, hash]) => {
   detailPage.value?.querySelector('#node-gost-title')?.focus()
 }, { flush: 'post' })
 
-let refreshTimer
-onMounted(() => {
-  refreshTimer = setInterval(() => {
-    if (!document.hidden) refreshCurrentView(true)
-  }, 5000)
-})
+useInventoryPolling(refreshCurrentView)
 onBeforeUnmount(() => {
-  clearInterval(refreshTimer)
   installDialogVisible.value = false
   resetInstall()
 })

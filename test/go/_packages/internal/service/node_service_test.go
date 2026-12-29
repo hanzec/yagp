@@ -5,37 +5,18 @@ import (
 
 	"yagp/internal/dto"
 	"yagp/internal/model"
-	"yagp/pkg/logger"
 
 	"github.com/gin-gonic/gin/binding"
-	"github.com/glebarez/sqlite"
-	"gorm.io/gorm"
 )
 
 func TestNodeTrafficLimitPreservesOmittedValueAndAcceptsZero(t *testing.T) {
-	if err := logger.Init(&logger.Config{Level: "error"}); err != nil {
-		t.Fatal(err)
-	}
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.GostNode{}, &model.OperationLog{}); err != nil {
-		t.Fatal(err)
-	}
+	db := newServiceTestDB(t)
 	node := model.GostNode{
 		Name: "node", Port: 39000, TotalBytes: 8192, Password: "fixture", TrafficLimitBytes: 4096,
 		TrafficResetPeriod: "weekly", TrafficQuotaState: model.TrafficQuotaBlocked, TrafficQuotaUsedBytes: 4096,
 		TrafficQuotaWindowStart: 1793548800,
 	}
-	if err := db.Create(&node).Error; err != nil {
-		t.Fatal(err)
-	}
+	saveServiceFixtures(t, db, &node)
 	service := NewNodeService(db, "")
 	for _, test := range []struct {
 		body   string

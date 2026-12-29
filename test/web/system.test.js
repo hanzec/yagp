@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElMessage, ElMessageBox, ElOption, ElSelect } from 'element-plus'
+import { ElInput, ElMessage, ElMessageBox, ElOption, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -95,7 +95,6 @@ beforeEach(() => {
   })
   localStorage.clear()
   api.getSystemConfig.mockResolvedValue({ data: settings })
-  api.getPublicSystemConfig.mockResolvedValue({ data: settings.config })
   api.updateSystemConfig.mockResolvedValue({ data: {} })
   getRoutingNodes.mockResolvedValue(nodes)
   api.getGostRuleset.mockResolvedValue({ data: {} })
@@ -131,7 +130,6 @@ describe('System settings', () => {
     await field(wrapper, '站点标题').setValue('Updated Console')
     await field(wrapper, 'Logo 地址').setValue('  https://example.test/new.svg  ')
     expect(wrapper.get('aside').text()).toContain('Updated Console')
-    api.getPublicSystemConfig.mockResolvedValue({ data: { ...settings.config, siteTitle: 'Updated Console' } })
 
     const saving = deferred()
     api.updateSystemConfig.mockReturnValueOnce(saving.promise)
@@ -144,10 +142,36 @@ describe('System settings', () => {
       log: settings.log,
       backup: { autoBackup: true, retentionCount: 8 }
     })
-    saving.resolve({ data: {} })
+    expect(document.title).toBe('yagp')
+    expect(localStorage.getItem('siteTitle')).toBeNull()
+    wrapper.getComponent(ElInput).vm.$emit('update:modelValue', 'Later draft')
+    saving.resolve({ data: null })
     await flushPromises()
+    expect(api.getPublicSystemConfig).not.toHaveBeenCalled()
     expect(ElMessage.success).toHaveBeenCalledWith('设置已保存')
+    expect(field(wrapper, '站点标题').element.value).toBe('Later draft')
     expect(document.title).toBe('Updated Console')
+    expect(localStorage.getItem('siteTitle')).toBe('Updated Console')
+    expect(localStorage.getItem('logoUrl')).toBe('https://example.test/new.svg')
+    expect(localStorage.getItem('copyright')).toBe(settings.config.copyright)
+  })
+
+  it('shows saved branding even if the browser cannot cache it', async () => {
+    const wrapper = mountPage(System)
+    await flushPromises()
+    const cache = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    try {
+      await button(wrapper, '保存设置').trigger('click')
+      await flushPromises()
+      expect(cache).toHaveBeenCalledWith('siteTitle', settings.config.siteTitle)
+      expect(document.title).toBe(settings.config.siteTitle)
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(ElMessage.success).toHaveBeenCalledWith('设置已保存')
+    } finally {
+      cache.mockRestore()
+    }
   })
 
   it('validates backup retention and keeps entered settings after a failed save', async () => {
@@ -165,17 +189,20 @@ describe('System settings', () => {
     await retention.trigger('change')
     await selectTab(wrapper, '面板品牌')
     await button(wrapper, '保存设置').trigger('click')
-    expect(ElMessage.warning).toHaveBeenCalledWith('请填写备份保留份数')
+    expect(ElMessage.warning).not.toHaveBeenCalled()
     expect(wrapper.get('[aria-selected="true"]').text()).toContain('数据库备份')
     await flushPromises()
+    await vi.waitFor(() => expect(wrapper.get('.backup-fields [role="alert"]').text()).toBe('请填写备份保留份数'))
     expect(document.activeElement).toBe(retention.element)
     expect(api.updateSystemConfig).not.toHaveBeenCalled()
 
     await retention.setValue('12')
     await retention.trigger('change')
+    await vi.waitFor(() => expect(wrapper.find('.backup-fields [role="alert"]').exists()).toBe(false))
     await button(wrapper, '保存设置').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('设置保存失败')
+    expect(localStorage.getItem('logoUrl')).toBeNull()
     expect(retention.element.value).toBe('12')
     await button(wrapper, '保存设置').trigger('click')
     await flushPromises()
@@ -233,9 +260,9 @@ describe('System settings', () => {
       fromEmail: 'sender@example.test',
       toEmail: 'admin@example.test'
     })
-    sending.reject(new Error('SMTP unavailable'))
+    sending.reject({ response: { data: { message: '发送失败: SMTP认证失败' } } })
     await flushPromises()
-    expect(wrapper.get('#settings-test-email [role="alert"]').text()).toContain('发送失败')
+    expect(wrapper.get('#settings-test-email [role="alert"]').text()).toBe('发送失败: SMTP认证失败')
     await wrapper.get('#settings-test-email').trigger('submit')
     await flushPromises()
     expect(ElMessage.success).toHaveBeenCalledWith('测试邮件已发送')
@@ -352,6 +379,19 @@ describe('System settings', () => {
 })
 
 describe('Gost routing settings', () => {
+  const existing = { id: 2, name: '开发', url: 'https://example.test/dev.txt', matcher_count: 2 }
+  const added = { id: 3, name: '文档', url: 'https://example.test/docs.yaml', matcher_count: 3 }
+  const catalogNames = wrapper => wrapper.findAll('.catalog-list strong').map(item => item.text())
+
+  async function addSubscription(wrapper) {
+    await button(wrapper, '添加规则集').trigger('click')
+    await wrapper.get('#named-ruleset-name').setValue(added.name)
+    await wrapper.get('#named-ruleset-url').setValue(added.url)
+    api.createGostRuleset.mockResolvedValueOnce({ data: added })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+  }
+
   it('loads legacy settings only on expansion and retains edits when collapsed', async () => {
     const wrapper = mountPage(System)
     await flushPromises()
@@ -375,42 +415,53 @@ describe('Gost routing settings', () => {
     expect(details.get('#gost-ruleset-url').element.value).toBe('https://example.test/draft.yaml')
   })
 
-  it('manages multiple named subscriptions separately from the default ruleset', async () => {
+  it('updates the named catalog from saved summaries without refetching or showing the default ruleset', async () => {
     const legacy = { id: 1, name: '默认规则集', url: 'https://example.test/default.txt', matcher_count: 1 }
-    const existing = { id: 2, name: '开发', url: 'https://example.test/dev.txt', matcher_count: 2 }
-    const added = { id: 3, name: '文档', url: 'https://example.test/docs.yaml', matcher_count: 3 }
     api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing] })
     const wrapper = mountPage(GostRulesetCatalog)
     await flushPromises()
     expect(wrapper.text()).not.toContain(legacy.name)
     expect(wrapper.text()).toContain(existing.name)
-    await button(wrapper, '添加规则集').trigger('click')
-    await wrapper.get('#named-ruleset-name').setValue(added.name)
-    await wrapper.get('#named-ruleset-url').setValue(added.url)
-    api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing, added] })
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
+    await addSubscription(wrapper)
     expect(api.createGostRuleset).toHaveBeenCalledWith({ name: added.name, url: added.url })
-    expect(wrapper.findAll('li')).toHaveLength(2)
+    expect(catalogNames(wrapper)).toEqual([existing.name, added.name])
+    expect(wrapper.text()).toContain('3 条规则')
 
     await wrapper.get('[aria-label="编辑 文档"]').trigger('click')
     expect(wrapper.get('#named-ruleset-url').element.value).toBe(added.url)
     await wrapper.get('#named-ruleset-name').setValue('产品文档')
-    api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing, { ...added, name: '产品文档' }] })
+    api.updateNamedGostRuleset.mockResolvedValueOnce({ data: { ...added, name: '产品文档', matcher_count: 7 } })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(api.updateNamedGostRuleset).toHaveBeenCalledWith(added.id, { name: '产品文档', url: added.url })
+    expect(wrapper.text()).toContain('7 条规则')
 
     ElMessageBox.confirm.mockResolvedValueOnce('confirm').mockResolvedValueOnce('confirm')
     api.deleteGostRuleset.mockRejectedValueOnce({ response: { data: { message: '规则集正在使用' } } })
     await wrapper.get('[aria-label="删除 开发"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('规则集正在使用')
-    api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing] })
+    expect(catalogNames(wrapper)).toEqual([existing.name, '产品文档'])
     await wrapper.get('[aria-label="删除 产品文档"]').trigger('click')
     await flushPromises()
+    expect(ElMessageBox.confirm).toHaveBeenLastCalledWith('删除规则集「产品文档」？', '删除规则集',
+      expect.objectContaining({ confirmButtonText: '删除规则集', confirmButtonClass: 'el-button--danger' }))
     expect(api.deleteGostRuleset).toHaveBeenLastCalledWith(added.id)
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(catalogNames(wrapper)).toEqual([existing.name])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(api.getGostRulesets).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers the full catalog after creating a subscription when the initial load failed', async () => {
+    api.getGostRulesets.mockRejectedValueOnce({ response: { data: { message: '目录暂不可用' } } })
+      .mockResolvedValueOnce({ data: [existing, added] })
+    const wrapper = mountPage(GostRulesetCatalog)
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('目录暂不可用')
+    await addSubscription(wrapper)
+    expect(api.getGostRulesets).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(catalogNames(wrapper)).toEqual([existing.name, added.name])
   })
 
   it('caps the Clash preview and saves the trimmed URL and selected nodes', async () => {

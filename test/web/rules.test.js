@@ -6,7 +6,10 @@ import { getRoutingNodes } from '@/api/node'
 import { getGostRulesets } from '@/api/system'
 import request from '@/utils/request'
 import { checkRuleListener, createRule, deleteRule, getRuleList, startRule, stopRule, updateRule } from '@/api/rule'
-import { button, changePage, choose, command, field, mountInventory, result, row, select } from './inventory-fixtures'
+import {
+  button, nextPage, changePageSize, choose, command, dialog as editDialog, field,
+  findProtocolOption, mountInventory, result, row, select, selectField
+} from './inventory-fixtures'
 
 vi.mock('@/api/node', () => ({ getRoutingNodes: vi.fn() }))
 vi.mock('@/api/system', () => ({ getGostRulesets: vi.fn() }))
@@ -31,9 +34,7 @@ const rules = [
   { id: 3, name: 'Relay destination', status: 'error', listen_port: 8080, linked_tunnel_id: 8, tunnel_role: 'exit' },
   { id: 4, name: 'Unlinked port', listen_port: 8081 }
 ]
-const selectField = (wrapper, prop) => field(wrapper, prop).getComponent(ElSelect)
-const editDialog = wrapper => wrapper.get('[role="dialog"]')
-const routingRows = wrapper => wrapper.findAll('.target-rule-table tbody tr[data-rule-type]')
+const routingRows = wrapper => wrapper.findAll('.target-rule-table tbody tr')
 
 beforeEach(() => {
   getGostRulesets.mockResolvedValue({ data: [{ id: 1, name: '旧 Clash 订阅' }, { id: 2, name: '工作域名' }] })
@@ -207,7 +208,7 @@ describe('forwarding rule inventory', () => {
     expect(row(wrapper, 'Unlinked port').text()).toContain('未知节点')
     expect(row(wrapper, 'Unlinked port').get('.rule-traffic-total').text()).toBe('0 B')
 
-    await changePage(wrapper, 2)
+    await nextPage(wrapper)
     expect(getRuleList).toHaveBeenLastCalledWith({ page: 2, pageSize: 10, keyword: '', node_id: '', status: '' })
     getRuleList.mockRejectedValueOnce(new Error('offline'))
     await vi.advanceTimersByTimeAsync(5000)
@@ -221,12 +222,29 @@ describe('forwarding rule inventory', () => {
     await wrapper.get('form[aria-label="端点筛选"]').trigger('submit')
     await flushPromises()
     expect(getRuleList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: 'office', node_id: 4, status: 'running' })
-    expect(wrapper.get('.rule-placeholder').text()).toContain('没有匹配的端点')
+    expect(wrapper.get('.list-placeholder').text()).toContain('没有匹配的端点')
     getRuleList.mockResolvedValueOnce(result())
     await button(wrapper, '清除筛选').trigger('click')
     await flushPromises()
     expect(getRuleList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', node_id: '', status: '' })
-    expect(wrapper.get('.rule-placeholder').text()).toContain('还没有端点')
+    expect(wrapper.get('.list-placeholder').text()).toContain('还没有端点')
+  })
+
+  it('changes the page size once using the applied endpoint filters and current page', async () => {
+    const wrapper = mountInventory(Rules)
+    await flushPromises()
+    await wrapper.get('#rule-keyword').setValue('HTTPS')
+    await choose(select(wrapper, 'rule-node'), entryNode.id)
+    await wrapper.get('form[aria-label="端点筛选"]').trigger('submit')
+    await flushPromises()
+    await nextPage(wrapper)
+    await wrapper.get('#rule-keyword').setValue('draft')
+
+    getRuleList.mockClear()
+    await changePageSize(wrapper, 20, '端点列表分页')
+    expect(getRuleList).toHaveBeenCalledExactlyOnceWith({
+      page: 2, pageSize: 20, keyword: 'HTTPS', node_id: entryNode.id, status: ''
+    })
   })
 
   it('lets a slow background refresh finish before polling again', async () => {
@@ -295,8 +313,8 @@ describe('forwarding rule inventory', () => {
     await flushPromises()
     const older = Promise.withResolvers()
     getRuleList.mockReturnValueOnce(older.promise).mockResolvedValueOnce(result([relayRule], 40))
-    await changePage(wrapper, 2)
-    await changePage(wrapper, 3)
+    await nextPage(wrapper)
+    await nextPage(wrapper)
     older.resolve(result([direct], 40))
     await flushPromises()
     expect(wrapper.get('tbody').text()).toContain('DNS')
@@ -384,7 +402,7 @@ describe('forwarding rule editor and actions', () => {
     const secondSubscription = routingRows(dialog)[3].getComponent(ElSelect)
     expect(secondSubscription.findAllComponents(ElOption).find(option => option.props('value') === 1).props('disabled')).toBe(true)
     await choose(secondSubscription, 2)
-    expect(routingRows(dialog).map(item => item.attributes('data-rule-type'))).toEqual(['domain', 'domain', 'subscription', 'subscription'])
+    expect(routingRows(dialog).map(item => item.get('td').text())).toEqual(['手动域名', '手动域名', '订阅规则集', '订阅规则集'])
     await button(dialog, '添加手动域名').trigger('click')
     await routingRows(dialog)[4].get('input').setValue('unused.example')
     await routingRows(dialog)[4].get('button').trigger('click')
@@ -460,12 +478,17 @@ describe('forwarding rule editor and actions', () => {
 
   it('removes saved rules individually without changing the other entries and rejects an empty table', async () => {
     const exit = { ...relayRule, name: 'Matched exit', role: 'exit', targets: [], use_original_target: true, ruleset_ids: [1, 2], manual_domains: ['first.example', 'second.example'] }
+    getGostRulesets.mockResolvedValueOnce({ data: [{ id: 1, name: '默认规则集' }] })
     getRuleList.mockResolvedValue(result([exit]))
     const wrapper = mountInventory(Rules)
     await flushPromises()
     await wrapper.get('[aria-label="编辑 Matched exit"]').trigger('click')
     let dialog = editDialog(wrapper)
     expect(routingRows(dialog)).toHaveLength(4)
+    await flushPromises()
+    const missing = routingRows(dialog)[0].getComponent(ElSelect).findAllComponents(ElOption).find(option => option.props('value') === 2)
+    expect(missing.props('label')).toBe('订阅 #2（未找到）')
+    expect(missing.props('disabled')).toBe(true)
     await routingRows(dialog)[1].get('button').trigger('click')
     await routingRows(dialog)[1].get('button').trigger('click')
     expect(routingRows(dialog)[0].getComponent(ElSelect).props('modelValue')).toBe(1)
@@ -487,7 +510,7 @@ describe('forwarding rule editor and actions', () => {
     expect(wrapper.getComponent(ElForm).emitted('validate')).toContainEqual(['ruleset_ids', false, '请选择订阅规则集或填写手动域名'])
   })
 
-  it('maps an old Clash exit to the legacy subscription while preserving its compatibility flag', async () => {
+  it('preserves the old Clash flag on edit and uses an explicit subscription on copy', async () => {
     const exit = { ...relayRule, name: 'Legacy matching exit', role: 'exit', targets: [], use_clash_ruleset: true }
     getRuleList.mockResolvedValue(result([exit]))
     const wrapper = mountInventory(Rules)
@@ -505,6 +528,15 @@ describe('forwarding rule editor and actions', () => {
     expect(payload).not.toHaveProperty('use_original_target')
     expect(payload).not.toHaveProperty('ruleset_ids')
     expect(payload).not.toHaveProperty('manual_domains')
+
+    await command(row(wrapper, exit.name), 'copy')
+    const copy = editDialog(wrapper)
+    await field(copy, 'listen_port').get('input').setValue('9444')
+    await button(copy, '创建端点').trigger('click')
+    await flushPromises()
+    expect(createRule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      use_clash_ruleset: false, use_original_target: true, ruleset_ids: [1], manual_domains: []
+    }))
   })
 
   it('saves explicit WebSocket and TLS options while leaving unrelated protocol fields hidden', async () => {
@@ -519,9 +551,9 @@ describe('forwarding rule editor and actions', () => {
     await field(dialog, 'listen_port').get('input').setValue('9443')
     await dialog.get('input[aria-label="目标地址 1"]').setValue('app.example:443')
     await dialog.get('.gost-transport-options [role="button"]').trigger('click')
-    await dialog.get('[data-protocol-option="path"] input').setValue('/relay')
-    await dialog.get('[data-protocol-option="tls_server_name"] input').setValue('relay.example')
-    expect(dialog.find('[data-protocol-option="max_idle_timeout"]').exists()).toBe(false)
+    await findProtocolOption(dialog, 'path').get('input').setValue('/relay')
+    await findProtocolOption(dialog, 'tls_server_name').get('input').setValue('relay.example')
+    expect(findProtocolOption(dialog, 'max_idle_timeout')).toBeUndefined()
     await button(dialog, '创建端点').trigger('click')
     await flushPromises()
     expect(createRule).toHaveBeenCalledExactlyOnceWith({
@@ -538,8 +570,8 @@ describe('forwarding rule editor and actions', () => {
     await flushPromises()
     await wrapper.get('[aria-label="编辑 WSS exit"]').trigger('click')
     const dialog = editDialog(wrapper)
-    expect(dialog.get('[data-protocol-option="path"] input').element.value).toBe('/saved')
-    await dialog.get('[data-protocol-option="path"] input').setValue('')
+    expect(findProtocolOption(dialog, 'path').get('input').element.value).toBe('/saved')
+    await findProtocolOption(dialog, 'path').get('input').setValue('')
     await button(dialog, '保存端点').trigger('click')
     await flushPromises()
     expect(updateRule).toHaveBeenCalledWith(exit.id, expect.objectContaining({ protocol: 'wss', protocol_options: {} }))
@@ -588,6 +620,26 @@ describe('forwarding rule editor and actions', () => {
     })
   })
 
+  it('keeps a blank target after removing the last address and saves only filled rows', async () => {
+    const exit = { ...relayRule, role: 'exit', targets: ['first.test:53', 'next.test:53'] }
+    getRuleList.mockResolvedValue(result([exit]))
+    const wrapper = mountInventory(Rules)
+    await flushPromises()
+    await wrapper.get('[aria-label="编辑 DNS"]').trigger('click')
+    const dialog = editDialog(wrapper)
+    await dialog.get('[aria-label="移除目标地址 1"]').trigger('click')
+    expect(dialog.get('[aria-label="目标地址 1"]').element.value).toBe('next.test:53')
+    await dialog.get('[aria-label="移除目标地址 1"]').trigger('click')
+    expect(dialog.get('[aria-label="目标地址 1"]').element.value).toBe('')
+    await button(dialog, '添加目标地址').trigger('click')
+    await dialog.get('[aria-label="目标地址 2"]').setValue(' new.test:53 ')
+    await choose(selectField(dialog, 'strategy'), 'fifo')
+    await button(dialog, '保存端点').trigger('click')
+    await flushPromises()
+    expect(updateRule).toHaveBeenCalledExactlyOnceWith(exit.id, expect.objectContaining({ targets: ['new.test:53'], strategy: 'fifo' }))
+    expect(exit.targets).toEqual(['first.test:53', 'next.test:53'])
+  })
+
   it.each(['0.0.0.0', '::'])('accepts %s for an exit listening on all interfaces', async listenIP => {
     const wrapper = mountInventory(Rules)
     await flushPromises()
@@ -618,7 +670,7 @@ describe('forwarding rule editor and actions', () => {
     await field(dialog, 'listen_port').get('input').setValue('9443')
     await choose(selectField(dialog, 'protocol'), 'quic')
     await dialog.get('.gost-transport-options [role="button"]').trigger('click')
-    await dialog.get('[data-protocol-option="max_idle_timeout"] input').setValue('45s')
+    await findProtocolOption(dialog, 'max_idle_timeout').get('input').setValue('45s')
     await choose(selectField(dialog, 'use_original_target'), true)
     expect(selectField(dialog, 'match_rules').props('modelValue')).toBe(false)
     expect(dialog.find('input[aria-label="目标地址 1"]').exists()).toBe(false)
@@ -639,7 +691,7 @@ describe('forwarding rule editor and actions', () => {
     await choose(selectField(dialog, 'role'), 'exit')
     await choose(selectField(dialog, 'protocol'), 'mtls')
     await dialog.get('.gost-transport-options [role="button"]').trigger('click')
-    await dialog.get('[data-protocol-option="tls_server_name"] input').setValue('unused.example')
+    await findProtocolOption(dialog, 'tls_server_name').get('input').setValue('unused.example')
     await dialog.get('input[aria-label="目标地址 1"]').setValue('app.example:443')
     await choose(selectField(dialog, 'strategy'), 'rand')
     await choose(selectField(dialog, 'use_original_target'), true)
@@ -672,8 +724,8 @@ describe('forwarding rule editor and actions', () => {
     expect(selectField(dialog, 'listen_ip').get('input').element.disabled).toBe(false)
     expect(field(dialog, 'listen_port').get('input').element.disabled).toBe(false)
     expect(selectField(dialog, 'protocol').props('modelValue')).toBe('wss')
-    expect(dialog.get('[data-protocol-option="path"] input').element.value).toBe('/saved')
-    expect(dialog.get('[data-protocol-option="tls_server_name"] input').element.value).toBe('relay.example')
+    expect(findProtocolOption(dialog, 'path').get('input').element.value).toBe('/saved')
+    expect(findProtocolOption(dialog, 'tls_server_name').get('input').element.value).toBe('relay.example')
     expect(dialog.get('input[aria-label="目标地址 1"]').element.value).toBe('saved.example:443')
     await choose(selectField(dialog, 'protocol'), 'kcp')
     await choose(selectField(dialog, 'listen_ip'), entryNode.ipv4)
@@ -693,8 +745,8 @@ describe('forwarding rule editor and actions', () => {
     expect(selectField(dialog, 'role').props('modelValue')).toBe('exit')
     expect(selectField(dialog, 'role').props('disabled')).toBe(false)
     expect(selectField(dialog, 'protocol').props('modelValue')).toBe('wss')
-    expect(dialog.get('[data-protocol-option="path"] input').element.value).toBe('/saved')
-    expect(dialog.get('[data-protocol-option="tls_server_name"] input').element.value).toBe('relay.example')
+    expect(findProtocolOption(dialog, 'path').get('input').element.value).toBe('/saved')
+    expect(findProtocolOption(dialog, 'tls_server_name').get('input').element.value).toBe('relay.example')
     expect(dialog.get('input[aria-label="目标地址 1"]').element.value).toBe('saved.example:443')
     expect(field(dialog, 'listen_port').get('input').element.value).toBe('')
   })
@@ -880,7 +932,7 @@ describe('forwarding rule editor and actions', () => {
     expect(updateRule).toHaveBeenLastCalledWith(relayRule.id, expect.objectContaining({ name: 'DNS draft' }))
   })
 
-  it('keeps edits on a failed save, leaves existing targets unchanged, and copies only endpoint settings', async () => {
+  it('keeps edits on a failed save and leaves existing targets unchanged', async () => {
     getRuleList.mockResolvedValueOnce(result([{ ...direct, status: 'stopped' }, relayRule]))
     const wrapper = mountInventory(Rules)
     await flushPromises()
@@ -900,15 +952,25 @@ describe('forwarding rule editor and actions', () => {
       listen_ip: '192.0.2.10', listen_port: 443, remark: 'Office'
     })
     expect(ElMessage.success).toHaveBeenCalledWith('端点已保存')
+  })
 
-    await command(row(wrapper, 'DNS'), 'copy')
-    expect(field(editDialog(wrapper), 'name').get('input').element.value).toBe('DNS-copy')
-    expect(field(editDialog(wrapper), 'listen_port').get('input').element.value).toBe('')
-    await field(editDialog(wrapper), 'listen_port').get('input').setValue('5354')
-    await button(editDialog(wrapper), '创建端点').trigger('click')
+  it.each([
+    ['DNS', 'DNS-copy'],
+    ['端'.repeat(100), '端'.repeat(95) + '-copy']
+  ])('copies only endpoint settings and reserves room for the suffix in %s', async (name, expected) => {
+    getRuleList.mockResolvedValueOnce(result([{ ...relayRule, name }]))
+    const wrapper = mountInventory(Rules)
     await flushPromises()
-    expect(createRule).toHaveBeenCalledWith({
-      node_id: 4, name: 'DNS-copy', protocol: 'udp',
+    await command(row(wrapper, name), 'copy')
+    const editor = editDialog(wrapper)
+    expect(field(editor, 'name').get('input').element.value).toBe(expected)
+    const port = field(editor, 'listen_port').get('input')
+    expect(port.element.value).toBe('')
+    await port.setValue('5354')
+    await button(editor, '创建端点').trigger('click')
+    await flushPromises()
+    expect(createRule).toHaveBeenCalledExactlyOnceWith({
+      node_id: 4, name: expected, protocol: 'udp',
       listen_ip: '2001:db8::8', listen_port: 5354, remark: '',
       role: 'entry', targets: [], use_clash_ruleset: false, strategy: 'round'
     })
@@ -952,6 +1014,8 @@ describe('forwarding rule editor and actions', () => {
 
     ElMessageBox.confirm.mockRejectedValueOnce('cancel')
     await command(row(wrapper, 'DNS'), 'delete')
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith('确定删除端点「DNS」？', '删除端点',
+      expect.objectContaining({ confirmButtonText: '删除端点' }))
     expect(deleteRule).not.toHaveBeenCalled()
     await command(row(wrapper, 'DNS'), 'delete')
     expect(deleteRule).toHaveBeenCalledWith(2)

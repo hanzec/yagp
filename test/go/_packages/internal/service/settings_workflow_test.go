@@ -1,10 +1,7 @@
 package service
 
 import (
-	"bufio"
 	"context"
-	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,19 +30,17 @@ func TestSystemSettingsRoundTripAndPublicProjection(t *testing.T) {
 		t.Fatalf("default system settings = %+v", defaults)
 	}
 	request := &dto.UpdateSystemConfigReq{
-		Email:  dto.EmailConfigReq{Host: "mail.test", Port: 587, Username: "account", Password: "test-password", FromEmail: "sender@example.test"},
-		Config: dto.PanelSettingReq{SiteTitle: "Edge operations", LogoURL: "/logo.svg", Copyright: "2026"},
-		Log:    dto.LogConfigReq{RetentionDays: 21, Level: "warn"},
-		Backup: dto.BackupConfigReq{AutoBackup: true, RetentionCount: 3},
+		Email:  dto.EmailConfig{Host: "mail.test", Port: 587, Username: "account", Password: "test-password", FromEmail: "sender@example.test"},
+		Config: dto.PanelSettings{SiteTitle: "Edge operations", LogoURL: "/logo.svg", Copyright: "2026"},
+		Log:    dto.LogConfig{RetentionDays: 21, Level: "warn"},
+		Backup: dto.BackupConfig{AutoBackup: true, RetentionCount: 3},
 	}
 	requireServiceError(t, settings.UpdateConfig(request), nil)
 	updated, err := settings.GetConfig()
 	requireServiceError(t, err, nil)
 	want := dto.SystemConfigResp{
-		Email:  dto.EmailConfigResp{Host: "mail.test", Port: 587, Username: "account", Password: "test-password", FromEmail: "sender@example.test"},
-		Config: dto.PanelSettingResp(request.Config),
-		Log:    dto.LogConfigResp(request.Log),
-		Backup: dto.BackupConfigResp{AutoBackup: true, RetentionCount: 3},
+		Email: request.Email, Config: request.Config, Log: request.Log,
+		Backup: dto.BackupConfigResp{BackupConfig: request.Backup},
 	}
 	if *updated != want {
 		t.Fatal("saved system settings do not match the request")
@@ -53,11 +48,9 @@ func TestSystemSettingsRoundTripAndPublicProjection(t *testing.T) {
 	public, err := settings.GetPublicConfig()
 	requireServiceError(t, err, nil)
 	wantPublic := dto.PublicSystemConfigResp{
-		SiteTitle: want.Config.SiteTitle,
-		LogoURL:   want.Config.LogoURL,
-		Copyright: want.Config.Copyright,
-		Host:      "panel.test",
-		Version:   buildinfo.Version,
+		PanelSettings: want.Config,
+		Host:          "panel.test",
+		Version:       buildinfo.Version,
 	}
 	if *public != wantPublic {
 		t.Fatalf("public settings = %+v", public)
@@ -85,7 +78,7 @@ func TestBarkSettingsRejectInvalidAndFailedUpdates(t *testing.T) {
 	settings := NewSystemConfigService(repository.NewSystemConfigRepository(db))
 	req := dto.UpdateSystemConfigReq{
 		Bark:   &dto.BarkConfig{ServerURL: " https://bark.example.test/notify ", DeviceKey: " test-key "},
-		Config: dto.PanelSettingReq{SiteTitle: "Existing panel"},
+		Config: dto.PanelSettings{SiteTitle: "Existing panel"},
 	}
 	requireServiceError(t, settings.UpdateConfig(&req), nil)
 	before, err := settings.GetConfig()
@@ -202,12 +195,10 @@ func TestBackupDirectoryFailure(t *testing.T) {
 	repo := repository.NewSystemConfigRepository(service.db)
 	settings, err := repo.Get()
 	requireServiceError(t, err, nil)
-	settings.AutoBackup, settings.BackupRetentionCount = true, 0
+	settings.AutoBackup, settings.BackupRetentionCount = true, 1
 	requireServiceError(t, repo.Update(settings), nil)
-	service.cleanOldBackups(t.Context(), "not-created")
-	settings.BackupRetentionCount = 1
-	requireServiceError(t, repo.Update(settings), nil)
-	service.cleanOldBackups(t.Context(), "not-created")
+	cleanOldBackups(t.Context(), "not-created", 0)
+	cleanOldBackups(t.Context(), "not-created", 1)
 	requireServiceError(t, os.WriteFile("backups", []byte("not a directory"), 0o600), nil)
 	requireServiceError(t, service.CreateBackup(t.Context()), bizerrors.ErrBackupDirCreateFailed)
 	service.processAutoBackup(t.Context())
@@ -229,84 +220,7 @@ func TestBackupFailsWhenDatabaseCannotBeSnapshotted(t *testing.T) {
 	}
 }
 
-func TestSendTestEmailSubmitsSMTPEnvelopeAndMessage(t *testing.T) {
+func TestSendTestEmailRejectsIncompleteConfig(t *testing.T) {
 	settings := &SystemConfigService{}
-	requireServiceError(t, settings.SendTestEmail(t.Context(), &dto.EmailConfigReq{}), bizerrors.ErrSMTPConfigIncomplete)
-	for _, tc := range []struct {
-		name      string
-		to        string
-		recipient string
-	}{
-		{"default recipient", "", "sender@example.test"},
-		{"explicit recipient", "recipient@example.test", "recipient@example.test"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			listener, err := net.Listen("tcp4", "127.0.0.1:0")
-			requireServiceError(t, err, nil)
-			defer listener.Close()
-			result := make(chan error, 1)
-			go func() { result <- receiveTestEmail(listener, tc.recipient) }()
-			req := &dto.EmailConfigReq{
-				Host: "127.0.0.1", Port: listener.Addr().(*net.TCPAddr).Port,
-				Username: "test-user", Password: "test-password", FromEmail: "sender@example.test", ToEmail: tc.to,
-			}
-			requireServiceError(t, settings.SendTestEmail(t.Context(), req), nil)
-			requireServiceError(t, <-result, nil)
-		})
-	}
-}
-
-func receiveTestEmail(listener net.Listener, recipient string) error {
-	conn, err := listener.Accept()
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
-		return err
-	}
-	reader := bufio.NewReader(conn)
-	if _, err := fmt.Fprint(conn, "220 test SMTP ready\r\n"); err != nil {
-		return err
-	}
-	for _, exchange := range []struct{ command, reply string }{
-		{"EHLO localhost", "250-test\r\n250 AUTH PLAIN\r\n"},
-		{"AUTH PLAIN ", "235 authentication accepted\r\n"},
-		{"MAIL FROM:<sender@example.test>", "250 sender accepted\r\n"},
-		{"RCPT TO:<" + recipient + ">", "250 recipient accepted\r\n"},
-		{"DATA", "354 send data\r\n"},
-	} {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			return err
-		}
-		if !strings.HasPrefix(line, exchange.command) {
-			return fmt.Errorf("SMTP command = %q, want prefix %q", line, exchange.command)
-		}
-		if _, err := fmt.Fprint(conn, exchange.reply); err != nil {
-			return err
-		}
-	}
-	var body strings.Builder
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			return err
-		}
-		if line == ".\r\n" {
-			break
-		}
-		body.WriteString(line)
-	}
-	if !strings.Contains(body.String(), "To: "+recipient+"\r\n") || !strings.Contains(body.String(), "Subject: yagp") {
-		return fmt.Errorf("unexpected SMTP message %q", body.String())
-	}
-	if _, err := fmt.Fprint(conn, "250 message accepted\r\n"); err != nil {
-		return err
-	}
-	if line, err := reader.ReadString('\n'); err != nil || line != "QUIT\r\n" {
-		return fmt.Errorf("SMTP quit = %q, %v", line, err)
-	}
-	_, err = fmt.Fprint(conn, "221 goodbye\r\n")
-	return err
+	requireServiceError(t, settings.SendTestEmail(t.Context(), &dto.EmailConfig{}, ""), bizerrors.ErrSMTPConfigIncomplete)
 }

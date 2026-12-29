@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	stderrors "errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"strconv"
@@ -339,7 +338,7 @@ func (s *TunnelService) rollbackEndpointTunnel(t *model.GostTunnel, saved bool) 
 }
 
 func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient, exitClient *gost.Client, host string) error {
-	name := relayServiceName(t.ID)
+	name := model.RelayServiceName(t.ID)
 	// Repairing a running tunnel may reuse a shared Relay named by a former peer.
 	if t.Status != model.TunnelStatusRunning || t.ServiceID == "" {
 		t.ServiceID = name
@@ -376,7 +375,7 @@ func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient,
 			}
 			members := append(peers, t)
 			if current.Handler.Auther == current.Name {
-				if err := s.allowlist.writeSharedRelayPolicy(exitClient, current.Name, members, nil); err != nil {
+				if err := s.allowlist.writeSharedRelayPolicy(exitClient, current.Name, members); err != nil {
 					return err
 				}
 			} else {
@@ -407,7 +406,7 @@ func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient,
 				return err
 			}
 			relay.Handler.Auth, relay.Handler.Auther = nil, relay.Name
-			if err := s.allowlist.writeSharedRelayPolicy(exitClient, relay.Name, append(peers, t), nil); err != nil {
+			if err := s.allowlist.writeSharedRelayPolicy(exitClient, relay.Name, append(peers, t)); err != nil {
 				return err
 			}
 		} else {
@@ -429,19 +428,8 @@ func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient,
 		}
 		relay.Bypasses = []string{gost.TunnelProbeBypassName}
 	}
-	if t.ExitRule.Role == model.EndpointRoleExit && !sharedAuth {
-		// Prebind unrestricted exits too, so adding members only updates the admission resource.
-		relay.Admission = gost.TunnelRelayAllowlistName(relay.Name)
-		// A new listener must not inherit a former entry's source snapshot.
-		desired, err := s.allowlist.exitAdmission(relay.Name, append(peers, t), nil, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := exitClient.SetAdmission(*desired); err != nil {
-			return err
-		}
-	} else if !sharedAuth {
-		if err := s.allowlist.prepareRelay(exitClient, relay, t); err != nil {
+	if !sharedAuth {
+		if err := s.allowlist.prepareRelay(exitClient, relay, t, peers...); err != nil {
 			return err
 		}
 	}
@@ -572,7 +560,7 @@ func (s *TunnelService) cleanupEndpointTunnel(t *model.GostTunnel, save bool) er
 		if len(exitPeers) == 0 {
 			name := t.ServiceID
 			if name == "" {
-				name = relayServiceName(t.ID)
+				name = model.RelayServiceName(t.ID)
 			}
 			cleanupErr = stderrors.Join(cleanupErr, exitClient.DeleteNamedTransparentBypass(relayPolicyName(name)))
 		}
@@ -641,8 +629,4 @@ func relayHost(exitRule *model.GostRule, exitNode *model.GostNode) string {
 		return ""
 	}
 	return exitNode.Address
-}
-
-func (s *TunnelService) recordTunnelAction(t *model.GostTunnel, action, label, user, ip, agent string) {
-	s.logService.Record(user, action, model.ResourceTypeTunnel, t.ID, fmt.Sprintf("%s隧道: %s", label, t.Name), ip, agent)
 }

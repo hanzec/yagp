@@ -6,7 +6,6 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"time"
 
 	"yagp/internal/dto"
@@ -35,31 +34,18 @@ func NewNodeHandler(nodeService *service.NodeService, upgradeService *service.No
 
 // Create 创建节点
 func (h *NodeHandler) Create(c *gin.Context) {
-	var req dto.CreateNodeReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if node, ok := saveResource(c, h.nodeService.Create); ok {
+		response.Success(c, node)
 	}
-
-	ctx := GetRequestContext(c)
-
-	node, err := h.nodeService.Create(&req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, node)
 }
 
 func (h *NodeHandler) IssueRegistrationToken(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的节点 ID")
+	id, ok := resourceID(c, "节点", 1)
+	if !ok {
 		return
 	}
 	ctx := GetRequestContext(c)
-	token, err := h.nodeService.IssueRegistrationToken(c.Request.Context(), uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent)
+	token, err := h.nodeService.IssueRegistrationToken(c.Request.Context(), id, ctx.Username, ctx.ClientIP, ctx.UserAgent)
 	if err != nil {
 		response.HandleError(c, err)
 		return
@@ -68,78 +54,37 @@ func (h *NodeHandler) IssueRegistrationToken(c *gin.Context) {
 }
 
 func (h *NodeHandler) RevokeCredentials(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的节点 ID")
+	id, ok := resourceID(c, "节点", 1)
+	if !ok {
 		return
 	}
-	if err := h.nodeService.RevokeCredentials(c.Request.Context(), uint(id)); err != nil {
+	if err := h.nodeService.RevokeCredentials(c.Request.Context(), id); err != nil {
 		response.HandleError(c, err)
 		return
 	}
-	operator := GetRequestContext(c)
-	h.nodeService.RecordOperation(uint(id), "吊销节点通信凭据", operator.Username, operator.ClientIP, operator.UserAgent)
+	h.recordOperation(c, id, "吊销节点通信凭据")
 	response.Success(c, nil)
 }
 
 // Update 更新节点
 func (h *NodeHandler) Update(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的节点 ID")
-		return
+	if node, ok := updateResource(c, "节点", h.nodeService.Update); ok {
+		h.setNodeRegions(c.Request.Context(), node)
+		response.Success(c, node)
 	}
-
-	var req dto.UpdateNodeReq
-	if err = c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	node, err := h.nodeService.Update(uint(id), &req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	h.setNodeRegions(c.Request.Context(), node)
-	response.Success(c, node)
 }
 
 // Delete 删除节点
 func (h *NodeHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的节点 ID")
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	if err = h.nodeService.Delete(uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent); err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessWithMessage(c, "删除成功", nil)
+	runResourceAction(c, "节点", "删除成功", h.nodeService.Delete)
 }
 
 // GetByID 获取节点详情
 func (h *NodeHandler) GetByID(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的节点 ID")
+	node, ok := loadResource(c, "节点", h.nodeService.GetByID)
+	if !ok {
 		return
 	}
-
-	node, err := h.nodeService.GetByID(uint(id))
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
 	ctx := c.Request.Context()
 	usage, err := h.nodeService.CurrentTrafficUsage(ctx, []model.GostNode{*node}, time.Now())
 	if err != nil {
@@ -153,14 +98,8 @@ func (h *NodeHandler) GetByID(c *gin.Context) {
 // List 获取节点列表
 func (h *NodeHandler) List(c *gin.Context) {
 	var req dto.NodeListReq
-	if err := c.ShouldBindQuery(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	nodes, total, err := h.nodeService.List(&req)
-	if err != nil {
-		response.HandleError(c, err)
+	nodes, total, ok := loadPage(c, &req, h.nodeService.List)
+	if !ok {
 		return
 	}
 
@@ -198,19 +137,9 @@ func (h *NodeHandler) RoutingOptions(c *gin.Context) {
 
 // GetConfig 获取节点配置
 func (h *NodeHandler) GetConfig(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的节点 ID")
-		return
+	if config, ok := loadResource(c, "节点", h.nodeService.GetConfig); ok {
+		response.Success(c, config)
 	}
-
-	config, err := h.nodeService.GetConfig(uint(id))
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, config)
 }
 
 func (h *NodeHandler) setNodeRegions(ctx context.Context, nodes ...*model.GostNode) {
@@ -276,9 +205,8 @@ func (h *NodeHandler) nodeResponse(node model.GostNode, usage map[uint]uint64) n
 }
 
 func (h *NodeHandler) CalibrateTraffic(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的节点 ID")
+	id, ok := resourceID(c, "节点", 1)
+	if !ok {
 		return
 	}
 	var request struct {
@@ -291,13 +219,14 @@ func (h *NodeHandler) CalibrateTraffic(c *gin.Context) {
 		return
 	}
 	ctx := c.Request.Context()
+	var err error
 	var details string
 	if request.QuotaUsedBytes != nil {
 		if request.InputBytes != nil || request.OutputBytes != nil || *request.QuotaUsedBytes > math.MaxInt64 {
 			response.BadRequest(c, "请单独校准配额用量，并填写有效的字节数")
 			return
 		}
-		err = h.nodeService.CalibrateNodeQuota(ctx, uint(id), *request.QuotaUsedBytes)
+		err = h.nodeService.CalibrateNodeQuota(ctx, id, *request.QuotaUsedBytes)
 		details = fmt.Sprintf("校准当前周期配额用量为 %d 字节", *request.QuotaUsedBytes)
 	} else {
 		if request.InputBytes == nil || request.OutputBytes == nil || *request.InputBytes < 0 || *request.OutputBytes < 0 ||
@@ -305,13 +234,13 @@ func (h *NodeHandler) CalibrateTraffic(c *gin.Context) {
 			response.BadRequest(c, "请填写有效的累计入站和出站字节数")
 			return
 		}
-		err = h.nodeService.CalibrateNodeTotals(ctx, uint(id), *request.InputBytes, *request.OutputBytes)
+		err = h.nodeService.CalibrateNodeTotals(ctx, id, *request.InputBytes, *request.OutputBytes)
 		details = fmt.Sprintf("校准累计流量：入站 %d 字节，出站 %d 字节", *request.InputBytes, *request.OutputBytes)
 	}
 	if err != nil {
 		nodeOperationError(c, err)
 		return
 	}
-	h.recordOperation(c, uint(id), details)
+	h.recordOperation(c, id, details)
 	response.SuccessWithMessage(c, "流量已校准", nil)
 }

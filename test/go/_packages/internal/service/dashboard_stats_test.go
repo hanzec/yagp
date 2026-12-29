@@ -14,7 +14,7 @@ import (
 
 func TestDashboardSummariesPreserveCountsWithFiveQueries(t *testing.T) {
 	db := newServiceTestDB(t)
-	check := func(nodes NodeStats, rules RuleStats, tunnels TunnelStats) {
+	check := func(nodes repository.NodeSummary, rules repository.RuleSummary, tunnels repository.TunnelSummary) {
 		t.Helper()
 		queries := &queryCounter{Interface: gormlogger.Default.LogMode(gormlogger.Silent)}
 		stats, err := NewStatsService(db.Session(&gorm.Session{Logger: queries})).GetDashboardStats()
@@ -26,7 +26,7 @@ func TestDashboardSummariesPreserveCountsWithFiveQueries(t *testing.T) {
 			t.Fatalf("dashboard executed %d queries, want 3 summaries and 2 traffic queries", queries.count)
 		}
 	}
-	check(NodeStats{}, RuleStats{}, TunnelStats{})
+	check(repository.NodeSummary{}, repository.RuleSummary{}, repository.TunnelSummary{})
 
 	nodes := []model.GostNode{
 		{Name: "online", Status: model.NodeStatusOnline},
@@ -56,9 +56,9 @@ func TestDashboardSummariesPreserveCountsWithFiveQueries(t *testing.T) {
 	}
 	requireServiceError(t, repository.MigrateTunnelGroups(db), nil)
 	// Preserve the existing API's non-running/non-online buckets, including errors.
-	check(NodeStats{Total: 4, Online: 1, Offline: 3},
-		RuleStats{Total: 4, Running: 2, Stopped: 2, ForwardType: 2, TunnelType: 2},
-		TunnelStats{Total: 3, Running: 1, Stopped: 2})
+	check(repository.NodeSummary{Total: 4, Online: 1, Offline: 3},
+		repository.RuleSummary{Total: 4, Running: 2, Stopped: 2, ForwardType: 2, TunnelType: 2},
+		repository.TunnelSummary{Total: 3, Running: 1, Stopped: 2})
 }
 
 type queryCounter struct {

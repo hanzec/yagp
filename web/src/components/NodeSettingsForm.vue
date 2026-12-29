@@ -66,6 +66,7 @@
 
 <script setup>
 import { computed, nextTick, ref } from 'vue'
+import { validatePanelForm } from '@/utils/panel-dialog'
 import { trafficResetPeriods } from '@/utils/node-display'
 
 const props = defineProps({
@@ -100,15 +101,7 @@ const removeMapping = async (index) => {
 }
 
 defineExpose({
-  validate: async () => {
-    try {
-      return await formRef.value.validate()
-    } catch (errors) {
-      await nextTick()
-      formRef.value.$el.querySelector('.is-error input, .is-error textarea')?.focus()
-      throw errors
-    }
-  },
+  validate: () => validatePanelForm(formRef.value),
   clearValidate: () => formRef.value.clearValidate()
 })
 </script>

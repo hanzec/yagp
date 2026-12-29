@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"yagp/internal/config"
+	bizerrors "yagp/internal/errors"
 	"yagp/internal/model"
 	"yagp/internal/repository"
 	"yagp/internal/service"
@@ -29,6 +31,13 @@ type handlerHTTPFixture struct {
 	engine *gin.Engine
 	db     *gorm.DB
 	geoIP  *geoip.Database
+}
+
+func mustSucceed(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func newHandlerHTTPFixture(t *testing.T) *handlerHTTPFixture {
@@ -54,9 +63,8 @@ func newHandlerHTTPFixture(t *testing.T) *handlerHTTPFixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.GostNode{}, &model.GostRule{}, &model.GostTunnel{}, &model.TunnelGroup{}, &model.ExitRelayHistory{}, &model.OperationLog{}, &model.SystemConfig{}, &model.GostRuleset{}); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, db.AutoMigrate(&model.GostNode{}, &model.GostRule{}, &model.GostTunnel{}, &model.TunnelGroup{},
+		&model.ExitRelayHistory{}, &model.OperationLog{}, &model.SystemConfig{}, &model.GostRuleset{}))
 	engine := gin.New()
 	engine.Use(func(c *gin.Context) {
 		c.Set("username", "test-admin")
@@ -67,9 +75,7 @@ func newHandlerHTTPFixture(t *testing.T) *handlerHTTPFixture {
 
 func (f *handlerHTTPFixture) migrateTunnelGroups(t *testing.T) {
 	t.Helper()
-	if err := repository.MigrateTunnelGroups(f.db); err != nil {
-		t.Fatal(err)
-	}
+	mustSucceed(t, repository.MigrateTunnelGroups(f.db))
 }
 
 type handlerReply struct {
@@ -211,18 +217,27 @@ func TestNodeHTTPInventoryLifecycle(t *testing.T) {
 	if !strings.HasPrefix(issued.Token, fmt.Sprintf("%d.", node.ID)) {
 		t.Fatal("registration token does not belong to the node")
 	}
-	logs := handlerData[handlerPage[model.OperationLog]](t, f.request(t, "GET", "/logs?username=test-admin&action=update&resource_type=node&pageSize=1", "", 200))
-	if logs.Total == 0 || len(logs.List) != 1 || logs.List[0].ResourceID != node.ID || logs.List[0].Username != "test-admin" ||
-		logs.List[0].IPAddress != "192.0.2.5" || logs.List[0].UserAgent != "yagp-handler-test" {
-		t.Fatalf("node audit log: %+v", logs)
+	checkAudit := func(action string) {
+		t.Helper()
+		path := "/logs?username=test-admin&action=" + action + "&resource_type=node&pageSize=1"
+		logs := handlerData[handlerPage[model.OperationLog]](t, f.request(t, "GET", path, "", 200))
+		if logs.Total == 0 || len(logs.List) != 1 || logs.List[0].ResourceID != node.ID || logs.List[0].Username != "test-admin" ||
+			logs.List[0].IPAddress != "192.0.2.5" || logs.List[0].UserAgent != "yagp-handler-test" {
+			t.Fatalf("node %s audit log: %+v", action, logs)
+		}
 	}
+	checkAudit(model.ActionUpdate)
 	if err := f.db.Model(&node).Updates(model.GostNode{Status: model.NodeStatusOnline, Username: "node-user"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if reply := f.request(t, "POST", path+"/registration-token", "", http.StatusConflict); string(reply.Data) != "null" {
 		t.Fatalf("issuing a token for an online node returned data: %s", reply.Data)
 	}
-	f.request(t, "DELETE", path, "", 200)
+	reply = f.request(t, "DELETE", path, "", 200)
+	if reply.Message != "删除成功" || string(reply.Data) != "null" {
+		t.Fatalf("node deletion response: %+v", reply)
+	}
+	checkAudit(model.ActionDelete)
 	f.request(t, "GET", path, "", 404)
 	f.request(t, "DELETE", path, "", 404)
 	f.request(t, "POST", path+"/registration-token", "", 404)
@@ -283,16 +298,31 @@ func TestForwardingHTTPInventoryAndOfflineNodes(t *testing.T) {
 	}
 	f.request(t, "POST", rulePath+"/stop", "", 200)
 	f.request(t, "DELETE", tunnelPath, "", 400)
-	stats := handlerData[service.DashboardStats](t, f.request(t, "GET", "/dashboard/stats", "", 200))
-	if stats.Nodes.Offline != 2 || stats.Rules.TunnelType != 1 || stats.Tunnels.Total != 1 || stats.Database != "sqlite" {
-		t.Fatalf("dashboard totals: %+v", stats)
+	overview := handlerData[map[string]json.RawMessage](t, f.request(t, "GET", "/dashboard/stats", "", 200))
+	if string(overview["database"]) != `"sqlite"` {
+		t.Fatalf("dashboard database = %s", overview["database"])
+	}
+	for key, want := range map[string]map[string]int{
+		"nodes":   {"total": 2, "online": 0, "offline": 2},
+		"rules":   {"total": 1, "running": 0, "stopped": 1, "forward_type": 0, "tunnel_type": 1},
+		"tunnels": {"total": 1, "running": 0, "stopped": 1},
+	} {
+		var got map[string]int
+		mustSucceed(t, json.Unmarshal(overview[key], &got))
+		if !maps.Equal(got, want) {
+			t.Fatalf("dashboard %s = %v, want %v", key, got, want)
+		}
 	}
 	f.request(t, "DELETE", rulePath, "", 200)
 	f.request(t, "DELETE", tunnelPath, "", 200)
 	f.request(t, "GET", rulePath, "", 404)
 	f.request(t, "PUT", rulePath, updateRule, 404)
 	f.request(t, "DELETE", rulePath, "", 404)
-	f.request(t, "POST", rulePath+"/stop", "", 500)
+	for _, action := range []string{"/start", "/stop"} {
+		if reply := f.request(t, "POST", rulePath+action, "", http.StatusNotFound); reply.Code != bizerrors.ErrRuleNotFound.Code {
+			t.Fatalf("missing rule %s: %+v", action, reply)
+		}
+	}
 	f.request(t, "GET", tunnelPath, "", 404)
 	f.request(t, "PUT", tunnelPath, updateTunnel, 404)
 	f.request(t, "DELETE", tunnelPath, "", 404)
@@ -304,13 +334,21 @@ func TestHTTPRejectsMalformedParameters(t *testing.T) {
 	f.registerNodes()
 	f.registerForwarding()
 	f.registerSettings()
-	for _, resource := range []string{"/nodes", "/rules", "/tunnels"} {
-		f.request(t, "GET", resource+"?page=-1", "", 400)
+	for _, tc := range []struct{ resource, label string }{
+		{"/nodes", "节点"}, {"/rules", "规则"}, {"/tunnels", "隧道"},
+	} {
+		resource := tc.resource
 		f.request(t, "POST", resource, "{", 400)
 		f.request(t, "GET", resource+"/invalid", "", 400)
 		f.request(t, "PUT", resource+"/invalid", "{}", 400)
 		f.request(t, "PUT", resource+"/1", "{", 400)
-		f.request(t, "DELETE", resource+"/invalid", "", 400)
+		for _, id := range []string{"invalid", "4294967296"} {
+			reply := f.request(t, "DELETE", resource+"/"+id, "", 400)
+			if reply.Message != "无效的"+tc.label+" ID" {
+				t.Fatalf("invalid %s ID: %+v", resource, reply)
+			}
+		}
+		f.request(t, "DELETE", resource+"/0", "", 404)
 	}
 	for _, resource := range []string{"/rules", "/tunnels"} {
 		f.request(t, "POST", resource+"/invalid/start", "", 400)
@@ -318,7 +356,6 @@ func TestHTTPRejectsMalformedParameters(t *testing.T) {
 	}
 	f.request(t, "GET", "/nodes/invalid/config", "", 400)
 	f.request(t, "POST", "/nodes/0/registration-token", "", 400)
-	f.request(t, "GET", "/logs?pageSize=101", "", 400)
 }
 
 func TestHTTPReportsUnavailableDatabase(t *testing.T) {

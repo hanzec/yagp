@@ -59,9 +59,7 @@ func (s *GostRulesetService) Get(ctx context.Context) (*model.GostRuleset, error
 
 func (s *GostRulesetService) Update(ctx context.Context, source string, ids []uint) (*model.GostRuleset, error) {
 	source = strings.TrimSpace(source)
-	ids = slices.Clone(ids)
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
+	ids = sortedUniqueIDs(ids)
 	if source == "" && len(ids) > 0 {
 		return nil, errors.New("选择目标节点前请填写规则集链接")
 	}
@@ -101,10 +99,21 @@ func (s *GostRulesetService) Update(ctx context.Context, source string, ids []ui
 	return ruleset, nil
 }
 
-func (s *GostRulesetService) List(ctx context.Context) ([]model.GostRuleset, error) {
-	rulesets := []model.GostRuleset{}
-	err := s.db.WithContext(ctx).Where("id <> ? OR url <> ?", gostRulesetID, "").Order("id").Find(&rulesets).Error
-	return rulesets, err
+func (s *GostRulesetService) List(ctx context.Context) ([]model.GostRulesetSummary, error) {
+	// Count in the database so listing subscriptions never transfers the matcher arrays.
+	count := "json_array_length(matchers)"
+	if s.db.Dialector.Name() == "mysql" {
+		// MySQL counts a JSON null as one scalar.
+		count = "JSON_LENGTH(NULLIF(matchers, 'null'))"
+	}
+	var list []model.GostRulesetSummary
+	err := s.db.WithContext(ctx).Model(&model.GostRuleset{}).
+		Select("id, name, url, updated_at, COALESCE("+count+", 0) AS matcher_count").
+		Where("id <> ? OR url <> ?", gostRulesetID, "").Order("id").Find(&list).Error
+	if len(list) > 0 && list[0].ID == gostRulesetID && list[0].Name == "" {
+		list[0].Name = "默认规则集"
+	}
+	return list, err
 }
 
 func (s *GostRulesetService) Create(ctx context.Context, name, source string) (*model.GostRuleset, error) {
@@ -115,7 +124,7 @@ func (s *GostRulesetService) Create(ctx context.Context, name, source string) (*
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Reserve the legacy singleton ID before allocating a named subscription.
 		reserved := model.GostRuleset{ID: gostRulesetID, Name: "默认规则集"}
-		if err := tx.FirstOrCreate(&reserved, model.GostRuleset{ID: gostRulesetID}).Error; err != nil {
+		if err := tx.Omit("Matchers", "NodeIDs").FirstOrCreate(&reserved, model.GostRuleset{ID: gostRulesetID}).Error; err != nil {
 			return err
 		}
 		return tx.Create(ruleset).Error
@@ -125,7 +134,7 @@ func (s *GostRulesetService) Create(ctx context.Context, name, source string) (*
 
 func (s *GostRulesetService) UpdateByID(ctx context.Context, id uint, name, source string) (*model.GostRuleset, error) {
 	var current model.GostRuleset
-	if err := s.db.WithContext(ctx).First(&current, id).Error; err != nil {
+	if err := s.db.WithContext(ctx).Select("id", "node_ids").First(&current, id).Error; err != nil {
 		return nil, err
 	}
 	ruleset, err := s.prepareSubscription(ctx, name, source)
@@ -152,7 +161,7 @@ func (s *GostRulesetService) Delete(ctx context.Context, id uint) error {
 		return errors.New("默认规则集不能删除，请在原有规则集设置中清空链接")
 	}
 	var ruleset model.GostRuleset
-	if err := s.db.WithContext(ctx).First(&ruleset, id).Error; err != nil {
+	if err := s.db.WithContext(ctx).Select("id").First(&ruleset, id).Error; err != nil {
 		return err
 	}
 	if err := s.requireUnreferenced(ctx, id); err != nil {
@@ -201,19 +210,26 @@ func (s *GostRulesetService) requireUnreferenced(ctx context.Context, id uint) e
 	return nil
 }
 
+func sortedUniqueIDs(ids []uint) []uint {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+
 // NormalizeSelection validates form values while preserving explicit Gost matcher syntax.
 func (s *GostRulesetService) NormalizeSelection(ctx context.Context, ids []uint, domains []string) ([]uint, []string, error) {
 	if len(ids) > 500 || len(domains) > 1000 {
 		return nil, nil, bizerrors.InvalidRulesetSelection("最多选择 500 个规则集和填写 1000 条手动规则")
 	}
-	ids = slices.Clone(ids)
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
+	ids = sortedUniqueIDs(ids)
 	if len(ids) > 0 && ids[0] == 0 {
 		return nil, nil, bizerrors.InvalidRulesetSelection("规则集 ID 无效")
 	}
-	subscriptions := rulesetCache{}
-	if _, err := subscriptions.selectRulesets(s.db.WithContext(ctx), ids); err != nil {
+	subscriptions, err := s.loadRulesets(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := subscriptions.validate(ids); err != nil {
 		return nil, nil, err
 	}
 	normalized := make([]string, 0, len(domains))
@@ -233,25 +249,60 @@ func (s *GostRulesetService) NormalizeSelection(ctx context.Context, ids []uint,
 
 // SelectedMatchers combines saved selections; manual rules without a port default to 443.
 func (s *GostRulesetService) SelectedMatchers(ctx context.Context, ids []uint, domains []string) ([]string, error) {
-	return rulesetCache{}.selectedMatchers(s.db.WithContext(ctx), ids, domains)
+	subscriptions, err := s.loadRulesets(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return subscriptions.selectedMatchers(ids, domains)
 }
 
-// Each synchronization pass shares its loaded subscriptions across tunnel selections.
 type rulesetCache map[uint]model.GostRuleset
 
-func (cache rulesetCache) selectedMatchers(db *gorm.DB, ids []uint, domains []string) ([]string, error) {
-	rulesets, err := cache.selectRulesets(db, ids)
-	if err != nil {
+func (s *GostRulesetService) loadRulesets(ctx context.Context, ids []uint) (rulesetCache, error) {
+	cache := make(rulesetCache, len(ids))
+	for batch := range slices.Chunk(ids, 1000) {
+		var found []model.GostRuleset
+		if err := s.db.WithContext(ctx).Select("id", "url", "matchers").Where("id IN ?", batch).Find(&found).Error; err != nil {
+			return cache, err
+		}
+		for _, ruleset := range found {
+			cache[ruleset.ID] = ruleset
+		}
+	}
+	return cache, nil
+}
+
+func (cache rulesetCache) validate(ids []uint) error {
+	for _, id := range ids {
+		ruleset := cache[id]
+		if ruleset.ID == 0 {
+			return bizerrors.InvalidRulesetSelection(fmt.Sprintf("规则集 %d 不存在，请刷新后重新选择", id))
+		}
+		if ruleset.URL == "" || len(ruleset.Matchers) == 0 {
+			return bizerrors.InvalidRulesetSelection(fmt.Sprintf("规则集 %d 尚无有效规则，请先配置订阅", id))
+		}
+	}
+	return nil
+}
+
+func (cache rulesetCache) selectedMatchers(ids []uint, domains []string) ([]string, error) {
+	if !slices.IsSorted(ids) {
+		ids = sortedUniqueIDs(ids)
+	}
+	if err := cache.validate(ids); err != nil {
 		return nil, err
 	}
 	matchers := []string{}
 	seen := make(map[string]struct{})
-	for _, ruleset := range rulesets {
-		for _, matcher := range ruleset.Matchers {
-			if _, exists := seen[matcher]; !exists {
-				seen[matcher] = struct{}{}
-				matchers = append(matchers, matcher)
-			}
+	add := func(matcher string) {
+		if _, exists := seen[matcher]; !exists {
+			seen[matcher] = struct{}{}
+			matchers = append(matchers, matcher)
+		}
+	}
+	for _, id := range ids {
+		for _, matcher := range cache[id].Matchers {
+			add(matcher)
 		}
 	}
 	for _, domain := range domains {
@@ -263,49 +314,9 @@ func (cache rulesetCache) selectedMatchers(db *gorm.DB, ids []uint, domains []st
 		if !strings.Contains(domain, ":") {
 			matcher += ":443"
 		}
-		if _, exists := seen[matcher]; !exists {
-			seen[matcher] = struct{}{}
-			matchers = append(matchers, matcher)
-		}
+		add(matcher)
 	}
 	return matchers, nil
-}
-
-func (cache rulesetCache) selectRulesets(db *gorm.DB, ids []uint) ([]model.GostRuleset, error) {
-	if !slices.IsSorted(ids) {
-		ids = slices.Clone(ids)
-		slices.Sort(ids)
-	}
-	var missing []uint
-	for _, id := range ids {
-		if _, known := cache[id]; !known {
-			missing = append(missing, id)
-		}
-	}
-	if len(missing) > 0 {
-		var found []model.GostRuleset
-		if err := db.Where("id IN ?", missing).Find(&found).Error; err != nil {
-			return nil, err
-		}
-		for _, id := range missing {
-			cache[id] = model.GostRuleset{}
-		}
-		for _, ruleset := range found {
-			cache[ruleset.ID] = ruleset
-		}
-	}
-	var selected []model.GostRuleset
-	for _, id := range ids {
-		ruleset := cache[id]
-		if ruleset.ID == 0 {
-			return nil, bizerrors.InvalidRulesetSelection(fmt.Sprintf("规则集 %d 不存在，请刷新后重新选择", id))
-		}
-		if ruleset.URL == "" || len(ruleset.Matchers) == 0 {
-			return nil, bizerrors.InvalidRulesetSelection(fmt.Sprintf("规则集 %d 尚无有效规则，请先配置订阅", id))
-		}
-		selected = append(selected, ruleset)
-	}
-	return selected, nil
 }
 
 func (s *GostRulesetService) download(ctx context.Context, source string) ([]string, error) {
@@ -386,7 +397,7 @@ func (s *GostRulesetService) sync(ctx context.Context, unsaved map[uint]bool) {
 	policies := s.syncPolicies(ctx, cfg)
 	nodeIDs := slices.Sorted(maps.Keys(policies))
 	for id := range unsaved {
-		if !slices.Contains(nodeIDs, id) {
+		if _, exists := policies[id]; !exists {
 			nodeIDs = append(nodeIDs, id)
 		}
 	}
@@ -450,8 +461,13 @@ func (s *GostRulesetService) syncPolicies(ctx context.Context, cfg *model.GostRu
 		logger.Warnf("读取透明入口规则集选择失败: %v", err)
 		return policies
 	}
-	subscriptions := rulesetCache{gostRulesetID: *cfg}
-	db := s.db.WithContext(ctx)
+	type selection struct {
+		tunnel  *model.GostTunnel
+		ids     []uint
+		domains []string
+	}
+	var selected []selection
+	needed := make(map[uint]struct{})
 	for i := range tunnels {
 		tunnel := &tunnels[i]
 		if tunnel.EntryRule == nil {
@@ -468,7 +484,21 @@ func (s *GostRulesetService) syncPolicies(ctx context.Context, cfg *model.GostRu
 			}
 			continue
 		}
-		matchers, err := subscriptions.selectedMatchers(db, policy.RulesetIDs, policy.ManualDomains)
+		selected = append(selected, selection{tunnel, policy.RulesetIDs, policy.ManualDomains})
+		for _, id := range policy.RulesetIDs {
+			needed[id] = struct{}{}
+		}
+	}
+	// Load only subscriptions referenced by the applied policies, then validate each selection independently.
+	delete(needed, gostRulesetID)
+	subscriptions, err := s.loadRulesets(ctx, slices.Collect(maps.Keys(needed)))
+	if err != nil {
+		logger.Warnf("读取透明入口订阅失败: %v", err)
+	}
+	subscriptions[gostRulesetID] = *cfg
+	for _, item := range selected {
+		tunnel := item.tunnel
+		matchers, err := subscriptions.selectedMatchers(item.ids, item.domains)
 		if err != nil || len(matchers) == 0 {
 			// Retain the last applied selection when a subscription is unavailable.
 			logger.Warnf("同步隧道 %d 的规则集选择失败: %v", tunnel.ID, err)

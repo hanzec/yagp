@@ -7,7 +7,7 @@
     <p v-if="loading" role="status" class="ops-muted">正在读取规则集…</p>
     <div v-else-if="loadError" role="alert" class="catalog-error">
       <p>{{ loadError }}</p>
-      <el-button @click="load">重试</el-button>
+      <el-button :disabled="busy" @click="load">重试</el-button>
     </div>
     <p v-else-if="!rulesets.length" class="ops-muted">暂无其他规则集。</p>
     <ul v-else class="catalog-list">
@@ -22,7 +22,7 @@
         </div>
       </li>
     </ul>
-    <el-form v-if="editor" label-position="top" :disabled="busy" @submit.prevent="save">
+    <el-form v-if="editor" label-position="top" :disabled="busy || loading" @submit.prevent="save">
       <el-form-item label="名称" for="named-ruleset-name" required>
         <el-input id="named-ruleset-name" v-model.trim="editor.name" maxlength="100" required />
       </el-form-item>
@@ -40,7 +40,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createGostRuleset, deleteGostRuleset, getGostRulesets, updateNamedGostRuleset } from '@/api/system'
-import { confirmPanelAction } from '@/utils/panel-dialog'
+import { confirmPanelDelete } from '@/utils/panel-dialog'
 
 const rulesets = ref([])
 const editor = ref(null)
@@ -68,16 +68,17 @@ function edit(ruleset = {}) {
 }
 
 async function save() {
-  if (busy.value) return
+  if (busy.value || loading.value) return
   busy.value = true
   operationError.value = ''
   const { id, name, url } = editor.value
   try {
     const payload = { name, url }
-    if (id) await updateNamedGostRuleset(id, payload)
-    else await createGostRuleset(payload)
+    const { data } = id ? await updateNamedGostRuleset(id, payload) : await createGostRuleset(payload)
     editor.value = null
-    await load()
+    if (loadError.value) await load()
+    else if (id) rulesets.value = rulesets.value.map(item => item.id === id ? data : item)
+    else rulesets.value.push(data)
     ElMessage.success('规则集已保存')
   } catch (error) {
     operationError.value = error.response?.data?.message || '无法保存规则集。'
@@ -88,7 +89,7 @@ async function save() {
 
 async function remove(ruleset) {
   try {
-    await confirmPanelAction(`删除规则集「${ruleset.name}」？`, '删除规则集', { type: 'warning' })
+    await confirmPanelDelete(`删除规则集「${ruleset.name}」？`, '删除规则集')
   } catch {
     return
   }
@@ -97,7 +98,7 @@ async function remove(ruleset) {
   try {
     await deleteGostRuleset(ruleset.id)
     if (editor.value?.id === ruleset.id) editor.value = null
-    await load()
+    rulesets.value = rulesets.value.filter(item => item.id !== ruleset.id)
     ElMessage.success('规则集已删除')
   } catch (error) {
     operationError.value = error.response?.data?.message || '无法删除规则集。'

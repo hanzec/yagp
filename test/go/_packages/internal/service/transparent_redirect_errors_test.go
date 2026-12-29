@@ -73,7 +73,7 @@ func TestTransparentTunnelRetriesAfterUnavailableRedirectRPC(t *testing.T) {
 			upgraded := streamtest.Open(t, dispatch)
 			t.Cleanup(gost.RegisterNodeStream(f.entry.ID, f.entry.SessionGeneration, f.entry.Username, f.entry.Password, upgraded))
 			requireServiceError(t, f.start(), nil)
-			current, err := f.service.GetByID(f.tunnel.ID)
+			current, err := f.service.GetGroup(f.tunnel.ID)
 			requireServiceError(t, err, nil)
 			active, _, _ := f.entryNode.redirectStatus()
 			if current.Status != model.TunnelStatusRunning || !active {

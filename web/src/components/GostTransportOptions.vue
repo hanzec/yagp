@@ -25,7 +25,6 @@
               :for="inputId(field)"
               :prop="['protocol_options', field.id]"
               :rules="[{ validator: (_rule, value, callback) => validateOption(field, value, callback), trigger: 'blur' }]"
-              :data-protocol-option="field.id"
               :class="{ 'gost-option-wide': field.kind === 'headers' }"
             >
               <el-select

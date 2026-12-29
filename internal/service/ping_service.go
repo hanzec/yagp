@@ -32,13 +32,6 @@ func (s *RuleSyncService) updateNodeHealth(node model.GostNode, configErr error)
 		s.refreshNodeVersions(node, time.Now())
 	} else {
 		_ = s.ruleRepo.StopByNodeID(node.ID)
-		if tunnels, err := s.tunnelRepo.FindByNodeID(node.ID); err == nil && len(tunnels) > 0 {
-			tunnelIDs := make([]uint, 0, len(tunnels))
-			for _, tunnel := range tunnels {
-				tunnelIDs = append(tunnelIDs, tunnel.ID)
-			}
-			_ = s.ruleRepo.StopByTunnelIDs(tunnelIDs)
-		}
 		_ = s.tunnelRepo.StopByNodeID(node.ID)
 	}
 

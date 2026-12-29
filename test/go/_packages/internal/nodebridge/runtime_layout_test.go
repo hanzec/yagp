@@ -254,12 +254,7 @@ func assertRuntimeTestFile(t *testing.T, path, want string) {
 }
 
 func TestRuntimeUpdateRequiresAnInstalledSingleNode(t *testing.T) {
-	if os.Getenv("YAGP_TEST_UPGRADE") != "1" {
-		t.Skip("requires an isolated Linux environment with /run/systemd/system")
-	}
 	unitDir, stateDir := t.TempDir(), t.TempDir()
-	t.Setenv("PATH", unitDir)
-	writeRuntimeTestFile(t, filepath.Join(unitDir, "systemd-run"), "#!/bin/sh\nexit 0\n")
 	for _, id := range []string{"42", "7"} {
 		if err := os.Mkdir(filepath.Join(stateDir, id), 0700); err != nil {
 			t.Fatal(err)
@@ -278,20 +273,22 @@ func TestRuntimeUpdateRequiresAnInstalledSingleNode(t *testing.T) {
 	if runtimeUpdateRequired(cfg, configPath, unitDir) {
 		t.Fatal("migration was offered on a multi-node host")
 	}
-	if err := UpdateSystemdRuntime(t.Context(), cfg, configPath); err == nil || !strings.Contains(err.Error(), "only one node") {
-		t.Fatalf("migration did not reject a second node: %v", err)
-	}
+	t.Run("reject multi-node migration", func(t *testing.T) {
+		if os.Getenv("YAGP_TEST_UPGRADE") != "1" {
+			t.Skip("requires an isolated Linux environment with /run/systemd/system")
+		}
+		t.Setenv("PATH", unitDir)
+		writeRuntimeTestFile(t, filepath.Join(unitDir, "systemd-run"), "#!/bin/sh\nexit 0\n")
+		if err := UpdateSystemdRuntime(t.Context(), cfg, configPath); err == nil || !strings.Contains(err.Error(), "only one node") {
+			t.Fatalf("migration did not reject a second node: %v", err)
+		}
+	})
 }
 
 func TestRuntimeUpdateStatusUsesPersistedVersion(t *testing.T) {
-	if os.Getenv("YAGP_TEST_UPGRADE") != "1" {
-		t.Skip("requires an isolated Linux environment with /run/systemd/system")
-	}
 	unitDir, stateDir := t.TempDir(), t.TempDir()
 	t.Setenv("PATH", unitDir)
-	for _, executable := range []string{"systemctl", "systemd-run"} {
-		writeRuntimeTestFile(t, filepath.Join(unitDir, executable), "#!/bin/sh\nexit 0\n")
-	}
+	writeRuntimeTestFile(t, filepath.Join(unitDir, "systemctl"), "#!/bin/sh\nexit 0\n")
 	nodeDir := filepath.Join(stateDir, "42")
 	if err := os.Mkdir(nodeDir, 0700); err != nil {
 		t.Fatal(err)

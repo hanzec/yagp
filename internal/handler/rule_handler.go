@@ -2,7 +2,6 @@ package handler
 
 import (
 	"net/http"
-	"strconv"
 
 	"yagp/internal/dto"
 	"yagp/internal/errors"
@@ -29,134 +28,46 @@ func NewRuleHandler(ruleService *service.RuleService) *RuleHandler {
 
 // Create 创建规则
 func (h *RuleHandler) Create(c *gin.Context) {
-	var req dto.CreateRuleReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if rule, ok := saveResource(c, h.ruleService.Create); ok {
+		response.Success(c, rule)
 	}
-
-	ctx := GetRequestContext(c)
-
-	rule, err := h.ruleService.Create(&req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, rule)
 }
 
 // Update 更新规则
 func (h *RuleHandler) Update(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的规则 ID")
-		return
+	if rule, ok := updateResource(c, "规则", h.ruleService.Update); ok {
+		response.Success(c, rule)
 	}
-
-	var req dto.UpdateRuleReq
-	if err = c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	rule, err := h.ruleService.Update(uint(id), &req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, rule)
 }
 
 // Delete 删除规则
 func (h *RuleHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的规则 ID")
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	if err = h.ruleService.Delete(uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent); err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessWithMessage(c, "删除成功", nil)
+	runResourceAction(c, "规则", "删除成功", h.ruleService.Delete)
 }
 
 // GetByID 获取规则详情
 func (h *RuleHandler) GetByID(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的规则 ID")
-		return
+	if rule, ok := loadResource(c, "规则", h.ruleService.GetByID); ok {
+		response.Success(c, rule)
 	}
-
-	rule, err := h.ruleService.GetByID(uint(id))
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, rule)
 }
 
 // List 获取规则列表
 func (h *RuleHandler) List(c *gin.Context) {
 	var req dto.RuleListReq
-	if err := c.ShouldBindQuery(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if rows, total, ok := loadPage(c, &req, h.ruleService.List); ok {
+		response.SuccessPage(c, rows, total, req.Page, req.PageSize)
 	}
-
-	rules, total, err := h.ruleService.List(&req)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessPage(c, rules, total, req.Page, req.PageSize)
 }
 
 // Start 启动规则
 func (h *RuleHandler) Start(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的规则 ID")
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	if err = h.ruleService.Start(uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent); err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessWithMessage(c, "启动成功", nil)
+	runResourceAction(c, "规则", "启动成功", h.ruleService.Start)
 }
 
 // Stop 停止规则
 func (h *RuleHandler) Stop(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的规则 ID")
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	if err = h.ruleService.Stop(uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent); err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessWithMessage(c, "停止成功", nil)
+	runResourceAction(c, "规则", "停止成功", h.ruleService.Stop)
 }
 
 type listenerCheckResult struct {
@@ -166,12 +77,11 @@ type listenerCheckResult struct {
 
 // CheckListener probes the binding saved for this entrance on its node.
 func (h *RuleHandler) CheckListener(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的入口 ID")
+	id, ok := resourceID(c, "入口", 1)
+	if !ok {
 		return
 	}
-	rule, err := h.ruleService.GetByID(uint(id))
+	rule, err := h.ruleService.GetByID(id)
 	if err != nil {
 		response.HandleError(c, err)
 		return

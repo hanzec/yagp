@@ -11,3 +11,15 @@ type GostRuleset struct {
 	Matchers  []string   `gorm:"serializer:json;type:longtext" json:"matchers"`
 	UpdatedAt *time.Time `json:"updated_at,omitempty"`
 }
+
+type GostRulesetSummary struct {
+	ID           uint       `json:"id"`
+	Name         string     `json:"name"`
+	URL          string     `json:"url"`
+	MatcherCount int        `json:"matcher_count"`
+	UpdatedAt    *time.Time `json:"updated_at"`
+}
+
+func (r *GostRuleset) Summary() GostRulesetSummary {
+	return GostRulesetSummary{ID: r.ID, Name: r.Name, URL: r.URL, MatcherCount: len(r.Matchers), UpdatedAt: r.UpdatedAt}
+}

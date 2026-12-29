@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	stderrors "errors"
@@ -48,13 +49,8 @@ func (s *NodeService) Create(req *dto.CreateNodeReq, username, ip, userAgent str
 	if len(req.AddressMappings) > 0 {
 		return nil, errors.ErrNodeMappingListenIP
 	}
-	// 检查名称是否存在
-	exists, err := s.nodeRepo.ExistsByName(req.Name)
-	if err != nil {
+	if err := s.checkNodeName(req.Name); err != nil {
 		return nil, err
-	}
-	if exists {
-		return nil, errors.ErrNodeNameExists
 	}
 
 	// 创建节点
@@ -75,20 +71,11 @@ func (s *NodeService) Create(req *dto.CreateNodeReq, username, ip, userAgent str
 		node.TrafficQuotaState = model.TrafficQuotaPending
 	}
 
-	if err = s.nodeRepo.Create(node); err != nil {
+	if err := s.nodeRepo.Create(node); err != nil {
 		return nil, err
 	}
 
-	// 记录操作日志
-	s.logService.Record(
-		username,
-		model.ActionCreate,
-		model.ResourceTypeNode,
-		node.ID,
-		fmt.Sprintf("创建节点: %s", node.Name),
-		ip,
-		userAgent)
-
+	s.logService.Record(username, model.ActionCreate, model.ResourceTypeNode, node.ID, "创建节点: "+node.Name, ip, userAgent)
 	logger.Infof("创建节点成功: %s", node.Name)
 	return node, nil
 }
@@ -96,47 +83,36 @@ func (s *NodeService) Create(req *dto.CreateNodeReq, username, ip, userAgent str
 // Update 更新节点
 // 更新前会检查节点是否存在以及新名称是否与其他节点冲突
 func (s *NodeService) Update(id uint, req *dto.UpdateNodeReq, username, ip, userAgent string) (*model.GostNode, error) {
-	// 查询节点
-	node, err := s.nodeRepo.FindByID(id)
-	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.ErrNodeNotFound
-		}
-		return nil, err
-	}
-
-	// 检查名称是否存在（排除自身）
-	exists, err := s.nodeRepo.ExistsByName(req.Name, id)
+	node, err := s.GetByID(id)
 	if err != nil {
 		return nil, err
 	}
-	if exists {
-		return nil, errors.ErrNodeNameExists
+	if err := s.checkNodeName(req.Name, id); err != nil {
+		return nil, err
 	}
-
-	if err = validateNodeAddressMappings(node, req.AddressMappings); err != nil {
+	if err := validateNodeAddressMappings(node, req.AddressMappings); err != nil {
 		return nil, err
 	}
 
-	// 更新节点
 	node.Name = req.Name
 	node.Remark = req.Remark
-
-	if err = s.nodeRepo.Update(node, req.TrafficLimitBytes, req.TrafficResetPeriod, req.AddressMappings, model.NodeTags(req.Tags)); err != nil {
+	if err := s.nodeRepo.Update(node, req.TrafficLimitBytes, req.TrafficResetPeriod, req.AddressMappings, model.NodeTags(req.Tags)); err != nil {
 		return nil, err
 	}
 
-	// 记录操作日志
-	s.logService.Record(
-		username,
-		model.ActionUpdate,
-		model.ResourceTypeNode,
-		node.ID,
-		fmt.Sprintf("更新节点: %s", node.Name),
-		ip,
-		userAgent)
-
+	s.RecordOperation(node.ID, "更新节点: "+node.Name, username, ip, userAgent)
 	return node, nil
+}
+
+func (s *NodeService) checkNodeName(name string, excludeID ...uint) error {
+	exists, err := s.nodeRepo.ExistsByName(name, excludeID...)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return errors.ErrNodeNameExists
+	}
+	return nil
 }
 
 func validateNodeAddressMappings(node *model.GostNode, mappings []model.NodeAddressMapping) error {
@@ -178,7 +154,7 @@ func (s *NodeService) IssueRegistrationToken(ctx context.Context, id uint, usern
 		}
 		return nil, errors.ErrNodeOnline
 	}
-	s.logService.Record(username, model.ActionUpdate, model.ResourceTypeNode, id, "签发节点注册 token", ip, userAgent)
+	s.RecordOperation(id, "签发节点注册 token", username, ip, userAgent)
 	return issued, nil
 }
 
@@ -208,44 +184,28 @@ func (s *NodeService) RevokeCredentials(ctx context.Context, id uint) error {
 	return nil
 }
 
-// Delete 删除节点
-// 删除前会检查节点是否存在以及是否有关联的转发规则
+// Delete 删除没有关联规则或隧道的节点。
 func (s *NodeService) Delete(id uint, username, ip, userAgent string) error {
-	// 查询节点（包含关联）
-	node, err := s.nodeRepo.FindByIDWithRelations(id)
+	node, err := s.nodeRepo.FindForDeletion(id)
+	if stderrors.Is(err, gorm.ErrRecordNotFound) {
+		return errors.ErrNodeNotFound
+	}
 	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.ErrNodeNotFound
-		}
 		return err
 	}
-
-	// 检查是否有关联的规则
-	if len(node.Rules) > 0 {
+	if node.HasRules {
 		return errors.ErrNodeHasRules
 	}
-
-	// 删除节点前，用户需要手动删除相关隧道
-	if len(node.EntryTunnels) > 0 || len(node.ExitTunnels) > 0 {
+	if node.HasTunnels {
 		return errors.ErrNodeHasTunnels
 	}
 
-	// 删除节点
-	if err = s.nodeRepo.Delete(id); err != nil {
+	if err := s.nodeRepo.Delete(id); err != nil {
 		return err
 	}
 	gost.DisconnectNode(id)
 
-	// 记录操作日志
-	s.logService.Record(
-		username,
-		model.ActionDelete,
-		model.ResourceTypeNode,
-		id,
-		fmt.Sprintf("删除节点: %s", node.Name),
-		ip,
-		userAgent)
-
+	s.logService.Record(username, model.ActionDelete, model.ResourceTypeNode, id, "删除节点: "+node.Name, ip, userAgent)
 	logger.Infof("删除节点成功: %s", node.Name)
 	return nil
 }
@@ -264,31 +224,22 @@ func (s *NodeService) GetByID(id uint) (*model.GostNode, error) {
 
 // List 获取节点列表
 func (s *NodeService) List(req *dto.NodeListReq) ([]model.GostNode, int64, error) {
-	// 设置默认值
 	req.SetDefaults()
-
-	opt := &repository.QueryOption{
-		Pagination: &repository.Pagination{
-			Page:     req.Page,
-			PageSize: req.PageSize,
-		},
-		Conditions: make(map[string]any),
-	}
+	opt := repository.NewPageQuery(req.Page, req.PageSize)
 
 	switch req.Status {
 	case model.NodeHealthUpgradeRequired, string(model.NodeStatusOnline):
-		opt.Conditions["status = ? AND daemon_upgrade_required = ?"] = []any{
-			model.NodeStatusOnline, req.Status == model.NodeHealthUpgradeRequired,
-		}
+		opt.Where("status = ? AND daemon_upgrade_required = ?", model.NodeStatusOnline, req.Status == model.NodeHealthUpgradeRequired)
 	case "":
 	default:
-		opt.Conditions["status = ?"] = req.Status
+		opt.Where("status = ?", req.Status)
 	}
 
 	// 关键词搜索
 	if req.Keyword != "" {
-		keyword := "%" + req.Keyword + "%"
-		opt.Conditions["name LIKE ? OR address LIKE ? OR ipv4 LIKE ? OR ipv6 LIKE ? OR addresses LIKE ? OR local_addresses LIKE ? OR address_mappings LIKE ?"] = []any{keyword, keyword, keyword, keyword, keyword, keyword, keyword}
+		opt.Where(`name LIKE @keyword OR address LIKE @keyword OR ipv4 LIKE @keyword OR ipv6 LIKE @keyword
+			OR addresses LIKE @keyword OR local_addresses LIKE @keyword OR address_mappings LIKE @keyword`,
+			sql.Named("keyword", "%"+req.Keyword+"%"))
 	}
 
 	return s.nodeRepo.List(opt, req.Tag)
@@ -314,13 +265,10 @@ func (s *NodeService) RecordOperation(id uint, details, username, ip, userAgent 
 
 // GetConfig 获取节点配置
 func (s *NodeService) GetConfig(id uint) (*gost.GostConfig, error) {
-	node, err := s.nodeRepo.FindByID(id)
+	client, err := s.CreateGostClient(id)
 	if err != nil {
 		return nil, err
 	}
-
-	client := utils.GetGostClient(node)
-
 	config, err := client.GetConfig()
 	if err != nil {
 		return nil, fmt.Errorf("获取节点配置失败: %v", err)

@@ -11,9 +11,6 @@ export const nodeHealthStatus = (node) => node.health_status ?? node.status
 
 export const trafficResetPeriods = { none: '不重置', daily: '每日重置', weekly: '每周重置', monthly: '每月重置' }
 
-const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' })
-export const formatTime = (value) => dateFormatter.format(new Date(value))
-
 const reportedNodeAddresses = (node) => node.addresses?.length ? node.addresses : [node.ipv4, node.ipv6].filter(Boolean)
 
 export const nodeAddresses = (node) => [...new Set([...reportedNodeAddresses(node), ...(node.manual_addresses || [])])]
@@ -36,9 +33,10 @@ function formatGigabytes(bytes) {
   return gigabytes.toFixed(2) + ' GB'
 }
 
-export const formatBytes = (bytes) => {
-  if (!bytes) return '0 B'
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB']
-  const index = Math.min(Math.floor(Math.log10(bytes) / 3), sizes.length - 1)
-  return Number((bytes / 1000 ** index).toFixed(2)) + ' ' + sizes[index]
+const trafficUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB']
+const trafficFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
+
+export function formatBytes(bytes = 0) {
+  const index = Math.min(Math.floor(Math.log10(Math.max(1, bytes)) / 3), trafficUnits.length - 1)
+  return `${trafficFormat.format(bytes / 1000 ** index)} ${trafficUnits[index]}`
 }

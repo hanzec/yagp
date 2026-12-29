@@ -1,0 +1,134 @@
+.list-panel {
+  min-width: 0;
+}
+
+.list-table-scroll {
+  border-top: 1px solid var(--ops-border);
+}
+
+.list-table {
+  width: 100%;
+  min-width: var(--list-table-width);
+  border-collapse: collapse;
+  text-align: left;
+  font-size: var(--ops-text-body);
+}
+
+.list-table th,
+.list-table td {
+  padding: 14px 12px;
+  vertical-align: middle;
+}
+
+.list-table th:first-child,
+.list-table td:first-child {
+  padding-left: var(--ops-card-padding);
+}
+
+.list-table th:last-child,
+.list-table td:last-child {
+  padding-right: var(--ops-card-padding);
+}
+
+.list-table thead {
+  color: var(--ops-muted);
+  background: var(--ops-inset);
+}
+
+.list-table thead th {
+  font-size: var(--ops-text-xs);
+  font-weight: var(--ops-weight-semibold);
+  white-space: nowrap;
+}
+
+.list-table tbody tr + tr {
+  border-top: 1px solid var(--ops-border);
+}
+
+.list-table tbody tr:hover,
+.list-table tbody tr:focus-within {
+  background: var(--ops-raised);
+}
+
+.list-placeholder {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 36px 16px;
+  border-top: 1px solid var(--ops-border);
+  color: var(--ops-muted);
+  text-align: center;
+}
+
+.list-placeholder .el-icon {
+  color: var(--ops-accent);
+  font-size: 24px;
+}
+
+.list-placeholder strong {
+  color: var(--ops-text);
+}
+
+.list-placeholder p,
+.list-error p {
+  margin: 0;
+}
+
+.list-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px var(--ops-card-padding);
+  border-top: 1px solid var(--ops-border);
+  color: var(--ops-warning);
+  font-size: var(--ops-text-body);
+}
+
+@media (max-width: 700px) {
+  .list-table {
+    display: block;
+    min-width: 0;
+  }
+
+  .list-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .list-table tbody {
+    display: block;
+  }
+
+  .list-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px;
+    padding: 14px;
+  }
+
+  .list-table tbody th,
+  .list-table tbody td {
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .list-table tbody th:first-child,
+  .list-table tbody td:last-child {
+    padding: 0;
+  }
+
+  .list-table td[data-label]::before {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--ops-muted);
+    font-size: var(--ops-text-xs);
+    content: attr(data-label);
+  }
+}

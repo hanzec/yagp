@@ -39,9 +39,6 @@ func (cfg Config) runtimeUnit(component string) string {
 }
 
 func runtimeUpdateRequired(cfg Config, configFile, unitDir string) bool {
-	if !supportsUpgrade(configFile) {
-		return false
-	}
 	configFile, err := filepath.Abs(configFile)
 	if err != nil || max(cfg.RuntimeLayout, ReadRuntimeLayout(configFile)) >= runtimeLayoutTarget(cfg, configFile) {
 		return false

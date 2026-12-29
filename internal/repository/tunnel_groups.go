@@ -81,16 +81,8 @@ func (r *TunnelRepository) whereGroupID(query *gorm.DB, id uint, acceptConnectio
 	return query.Where("tunnel_groups.id = ?", id)
 }
 
-func (r *TunnelRepository) ListGroups(opt *QueryOption) ([]model.TunnelGroup, int64, error) {
-	query := ApplyConditions(r.groupQuery(), opt)
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var groups []model.TunnelGroup
-	err := preloadTunnelConnections(ApplyPagination(query, opt)).
-		Order("tunnel_groups.created_at DESC, tunnel_groups.id DESC").Find(&groups).Error
-	return groups, total, err
+func (r *TunnelRepository) ListGroups(opt *PageQuery) ([]model.TunnelGroup, int64, error) {
+	return listPage[model.TunnelGroup](preloadTunnelConnections(r.groupQuery()), opt)
 }
 
 func preloadTunnelConnections(query *gorm.DB) *gorm.DB {
@@ -146,28 +138,29 @@ func (r *TunnelRepository) assignGroup(connection *model.GostTunnel, matches []m
 	return group, nil
 }
 
-func (r *TunnelRepository) SaveGroup(group *model.TunnelGroup, connection *model.GostTunnel, updateAllowlist bool) error {
+func (r *TunnelRepository) SaveGroup(group *model.TunnelGroup, connection *model.GostTunnel, updateAllowlist bool, matches []model.TunnelGroup) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		repo := NewTunnelRepository(tx)
 		if connection != nil {
-			if err := NewTunnelRepository(tx).Update(connection, updateAllowlist); err != nil {
+			if err := repo.updateConnection(&group.Connections[0], connection, updateAllowlist); err != nil {
 				return err
 			}
+		}
+		if len(matches) != 0 {
+			if _, err := repo.assignGroup(connection, matches); err != nil {
+				return err
+			}
+			return tx.Delete(group).Error
 		}
 		return tx.Model(group).Select("name", "remark", "entry_node_id", "exit_node_id", "updated_at").Updates(group).Error
 	})
 }
 
-func (r *TunnelRepository) MergeGroup(source *model.TunnelGroup, connection *model.GostTunnel, updateAllowlist bool, matches []model.TunnelGroup) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		repo := NewTunnelRepository(tx)
-		if err := repo.Update(connection, updateAllowlist); err != nil {
-			return err
-		}
-		if _, err := repo.assignGroup(connection, matches); err != nil {
-			return err
-		}
-		return tx.Delete(source).Error
-	})
+func (r *TunnelRepository) GroupHasRules(groupID uint) (bool, error) {
+	connections := r.DB.Model(&model.GostTunnel{}).Select("id").Where("group_id = ?", groupID)
+	var exists int
+	err := r.DB.Model(&model.GostRule{}).Select("1").Where("tunnel_id IN (?)", connections).Limit(1).Scan(&exists).Error
+	return exists != 0, err
 }
 
 func (r *TunnelRepository) DeleteGroup(group *model.TunnelGroup) error {

@@ -1,12 +1,10 @@
 package gost
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -203,20 +201,12 @@ type LimiterConfig struct {
 // CLimiterConfig 并发连接数限制器配置
 // limits 格式: "$ 1000" (服务级别最大连接数)
 // limits 格式: "$$ 100" (IP级别默认最大连接数)
-type CLimiterConfig struct {
-	Name   string        `json:"name"`
-	Limits []string      `json:"limits,omitempty"` // 限制规则列表
-	Plugin *PluginConfig `json:"plugin,omitempty"` // 插件配置
-}
+type CLimiterConfig LimiterConfig
 
 // RLimiterConfig 请求速率限制器配置
 // limits 格式: "$ 100" (服务级别每秒请求数)
 // limits 格式: "$$ 10" (IP级别默认每秒请求数)
-type RLimiterConfig struct {
-	Name   string        `json:"name"`
-	Limits []string      `json:"limits,omitempty"` // 限制规则列表
-	Plugin *PluginConfig `json:"plugin,omitempty"` // 插件配置
-}
+type RLimiterConfig LimiterConfig
 
 // ObserverConfig 观察器配置
 type ObserverConfig struct {
@@ -233,11 +223,10 @@ type PluginConfig struct {
 
 // HealthCheck 健康检查
 func (c *Client) HealthCheck() error {
-	resp, err := c.doRequest("GET", "/config", nil)
+	resp, err := c.doRequest(http.MethodGet, "/config", nil)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("健康检查失败，状态码: %d", resp.StatusCode)
@@ -270,15 +259,13 @@ func (c *Client) GetConfigContext(ctx context.Context) (*GostConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("获取配置失败: %s", string(body))
+		return nil, fmt.Errorf("获取配置失败: %s", resp.Body)
 	}
 
 	var config GostConfig
-	if err = json.NewDecoder(resp.Body).Decode(&config); err != nil {
+	if err = json.Unmarshal(resp.Body, &config); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
 	}
 
@@ -287,15 +274,13 @@ func (c *Client) GetConfigContext(ctx context.Context) (*GostConfig, error) {
 
 // SaveConfig 保存节点配置
 func (c *Client) SaveConfig() error {
-	resp, err := c.doRequest("POST", "/config?format=yaml", nil)
+	resp, err := c.doRequest(http.MethodPost, "/config?format=yaml", nil)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("保存配置失败: %s", string(body))
+		return fmt.Errorf("保存配置失败: %s", resp.Body)
 	}
 
 	return nil
@@ -303,18 +288,17 @@ func (c *Client) SaveConfig() error {
 
 // resource 获取资源数据，空数据表示资源不存在。
 func (c *Client) resource(path string) (json.RawMessage, error) {
-	resp, err := c.doRequest("GET", path, nil)
+	resp, err := c.doRequest(http.MethodGet, path, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("查询 Gost 资源失败，状态码: %d", resp.StatusCode)
 	}
 
 	var gResp GostResponse
-	if err = json.NewDecoder(resp.Body).Decode(&gResp); err != nil {
+	if err = json.Unmarshal(resp.Body, &gResp); err != nil {
 		return nil, err
 	}
 	if string(gResp.Data) == "null" {
@@ -323,123 +307,115 @@ func (c *Client) resource(path string) (json.RawMessage, error) {
 	return gResp.Data, nil
 }
 
-// EnsureService creates the service if absent and reports whether it was created.
-func (c *Client) EnsureService(svc *ServiceConfig) (bool, error) {
-	path := fmt.Sprintf("/config/services/%s", svc.Name)
-	existing, err := c.resource(path)
+type resourceKind struct {
+	path  string
+	label string
+}
+
+var (
+	serviceResource  = resourceKind{"/config/services", "服务"}
+	chainResource    = resourceKind{"/config/chains", "链"}
+	limiterResource  = resourceKind{"/config/limiters", "限流器"}
+	cLimiterResource = resourceKind{"/config/climiters", "并发连接限制器"}
+	rLimiterResource = resourceKind{"/config/rlimiters", "请求速率限制器"}
+	observerResource = resourceKind{"/config/observers", "观察器"}
+)
+
+func (c *Client) ensureResource(kind resourceKind, name string, config any) (bool, error) {
+	existing, err := c.resource(kind.path + "/" + name)
 	if err != nil {
 		return false, err
 	}
-	if len(existing) > 0 {
-		logger.Debugf("服务 %s 已存在，跳过创建", svc.Name)
+	if len(existing) != 0 {
+		logger.Debugf("%s %s 已存在，跳过创建", kind.label, name)
 		return false, nil
 	}
-
-	resp, err := c.doRequest("POST", "/config/services", svc)
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return false, fmt.Errorf("创建服务失败: %s", string(body))
-	}
-
-	return true, nil
+	err = c.createResource(kind, config)
+	return err == nil, err
 }
 
-// DeleteService 删除服务 (幂等)
+func (c *Client) createResource(kind resourceKind, config any) error {
+	resp, err := c.doRequest(http.MethodPost, kind.path, config)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("创建%s失败: %s", kind.label, resp.Body)
+	}
+	return nil
+}
+
+func (c *Client) deleteResource(kind resourceKind, name string) error {
+	path := kind.path + "/" + name
+	existing, err := c.resource(path)
+	if err != nil {
+		return err
+	}
+	if len(existing) == 0 {
+		logger.Debugf("%s %s 不存在，跳过删除", kind.label, name)
+		return nil
+	}
+	resp, err := c.doRequest(http.MethodDelete, path, nil)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
+		return fmt.Errorf("删除%s失败: %s", kind.label, resp.Body)
+	}
+	return nil
+}
+
+// EnsureService creates the service if absent and reports whether it was created.
+func (c *Client) EnsureService(svc *ServiceConfig) (bool, error) {
+	return c.ensureResource(serviceResource, svc.Name, svc)
+}
+
 func (c *Client) DeleteService(name string) error {
-	path := fmt.Sprintf("/config/services/%s", name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) == 0 {
-		logger.Debugf("服务 %s 不存在，跳过删除", name)
-		return nil
-	}
-
-	resp, err := c.doRequest("DELETE", path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("删除服务失败: %s", string(body))
-	}
-
-	return nil
+	return c.deleteResource(serviceResource, name)
 }
 
-// CreateChain 创建链 (幂等)
 func (c *Client) CreateChain(chain *ChainConfig) error {
-	path := fmt.Sprintf("/config/chains/%s", chain.Name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) > 0 {
-		logger.Debugf("链 %s 已存在，跳过创建", chain.Name)
-		return nil
-	}
-
-	resp, err := c.doRequest("POST", "/config/chains", chain)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("创建链失败: %s", string(body))
-	}
-
-	return nil
+	_, err := c.ensureResource(chainResource, chain.Name, chain)
+	return err
 }
 
-// DeleteChain 删除链 (幂等)
 func (c *Client) DeleteChain(name string) error {
-	path := fmt.Sprintf("/config/chains/%s", name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) == 0 {
-		logger.Debugf("链 %s 不存在，跳过删除", name)
-		return nil
-	}
+	return c.deleteResource(chainResource, name)
+}
 
-	resp, err := c.doRequest("DELETE", path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
+func (c *Client) CreateLimiter(limiter *LimiterConfig) error {
+	_, err := c.ensureResource(limiterResource, limiter.Name, limiter)
+	return err
+}
 
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("删除链失败: %s", string(body))
-	}
+func (c *Client) DeleteLimiter(name string) error {
+	return c.deleteResource(limiterResource, name)
+}
 
-	return nil
+func (c *Client) CreateCLimiter(limiter *CLimiterConfig) error {
+	_, err := c.ensureResource(cLimiterResource, limiter.Name, limiter)
+	return err
+}
+
+func (c *Client) DeleteCLimiter(name string) error {
+	return c.deleteResource(cLimiterResource, name)
+}
+
+func (c *Client) CreateRLimiter(limiter *RLimiterConfig) error {
+	_, err := c.ensureResource(rLimiterResource, limiter.Name, limiter)
+	return err
+}
+
+func (c *Client) DeleteRLimiter(name string) error {
+	return c.deleteResource(rLimiterResource, name)
 }
 
 // ObserverAddress 获取节点本机供 Gost 使用的 Observer 地址。
 func (c *Client) ObserverAddress() (string, error) {
-	client, err := c.connect()
-	if err != nil {
-		return "", err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), c.config.Timeout)
-	defer cancel()
-	reply, err := client.GetObserverEndpoint(ctx, &emptypb.Empty{})
-	if err != nil {
-		return "", err
-	}
-	return reply.GetAddress(), nil
+	reply, err := callNode(context.Background(), c, c.config.Timeout, func(ctx context.Context, client nodegrpc.V1Client) (*nodegrpc.ObserverEndpoint, error) {
+		return client.GetObserverEndpoint(ctx, &emptypb.Empty{})
+	})
+	return reply.GetAddress(), err
 }
 
 func (c *Client) ObserverToken() string {
@@ -447,11 +423,11 @@ func (c *Client) ObserverToken() string {
 }
 
 // doRequest 将 Gost 管理命令交给节点的 gRPC 桥接进程。
-func (c *Client) doRequest(method, path string, body interface{}) (*http.Response, error) {
+func (c *Client) doRequest(method, path string, body any) (*nodegrpc.CommandReply, error) {
 	return c.doRequestContext(context.Background(), method, path, body)
 }
 
-func (c *Client) doRequestContext(ctx context.Context, method, path string, body interface{}) (*http.Response, error) {
+func (c *Client) doRequestContext(ctx context.Context, method, path string, body any) (*nodegrpc.CommandReply, error) {
 	request := &nodegrpc.CommandRequest{Method: method, Path: path}
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -461,79 +437,41 @@ func (c *Client) doRequestContext(ctx context.Context, method, path string, body
 		request.Body = data
 	}
 
-	reply, err := callNode(ctx, c, c.config.Timeout, func(ctx context.Context, client nodegrpc.V1Client) (*nodegrpc.CommandReply, error) {
+	return callNode(ctx, c, c.config.Timeout, func(ctx context.Context, client nodegrpc.V1Client) (*nodegrpc.CommandReply, error) {
 		return client.Execute(ctx, request)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return &http.Response{StatusCode: int(reply.GetStatusCode()), Body: io.NopCloser(bytes.NewReader(reply.GetBody()))}, nil
 }
 
 // BuildTCPForwardService 构建 TCP 转发服务配置
 func BuildTCPForwardService(name string, listenPort int, targets []string, strategy string) *ServiceConfig {
-	nodes := make([]*ForwarderNode, 0)
-	for i, target := range targets {
-		nodes = append(nodes, &ForwarderNode{
-			Name: fmt.Sprintf("target-%d", i),
-			Addr: target,
-		})
-	}
-
-	// 默认策略
-	if strategy == "" {
-		strategy = "round"
-	}
-
-	return &ServiceConfig{
-		Name: name,
-		Addr: fmt.Sprintf(":%d", listenPort),
-		Handler: &HandlerConfig{
-			Type: "forward",
-		},
-		Listener: &ListenerConfig{
-			Type: "tcp",
-		},
-		Forwarder: &ForwarderConfig{
-			Nodes: nodes,
-			Selector: &SelectorConfig{
-				Strategy:    strategy,
-				MaxFails:    3,
-				FailTimeout: 30 * time.Second,
-			},
-		},
-	}
+	return buildForwardService(name, listenPort, targets, strategy, &ListenerConfig{Type: "tcp"})
 }
 
 // BuildUDPForwardService 构建 UDP 转发服务配置
 func BuildUDPForwardService(name string, listenPort int, targets []string, strategy string) *ServiceConfig {
-	nodes := make([]*ForwarderNode, 0)
-	for i, target := range targets {
-		nodes = append(nodes, &ForwarderNode{
-			Name: fmt.Sprintf("target-%d", i),
-			Addr: target,
-		})
-	}
+	return buildForwardService(name, listenPort, targets, strategy, &ListenerConfig{
+		Type: "udp",
+		Metadata: map[string]any{
+			"keepAlive":      true,
+			"ttl":            "60s",
+			"readBufferSize": 4096,
+		},
+	})
+}
 
-	// 默认策略
+func buildForwardService(name string, listenPort int, targets []string, strategy string, listener *ListenerConfig) *ServiceConfig {
+	nodes := make([]*ForwarderNode, len(targets))
+	for i, target := range targets {
+		nodes[i] = &ForwarderNode{Name: fmt.Sprintf("target-%d", i), Addr: target}
+	}
 	if strategy == "" {
 		strategy = "round"
 	}
-
 	return &ServiceConfig{
-		Name: name,
-		Addr: fmt.Sprintf(":%d", listenPort),
-		Handler: &HandlerConfig{
-			Type: "forward",
-		},
-		Listener: &ListenerConfig{
-			Type: "udp",
-			Metadata: map[string]any{
-				"keepAlive":      true,     // 否保持连接
-				"ttl":            "60s",    // UDP 连接超时
-				"readBufferSize": 1024 * 4, // UDP读数据缓冲区字节大小
-			},
-		},
+		Name:     name,
+		Addr:     fmt.Sprintf(":%d", listenPort),
+		Handler:  &HandlerConfig{Type: "forward"},
+		Listener: listener,
 		Forwarder: &ForwarderConfig{
 			Nodes: nodes,
 			Selector: &SelectorConfig{
@@ -545,68 +483,16 @@ func BuildUDPForwardService(name string, listenPort int, targets []string, strat
 	}
 }
 
-// CreateLimiter 创建限流器 (幂等)
-func (c *Client) CreateLimiter(limiter *LimiterConfig) error {
-	path := fmt.Sprintf("/config/limiters/%s", limiter.Name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) > 0 {
-		logger.Debugf("限流器 %s 已存在，跳过创建", limiter.Name)
-		return nil
-	}
-
-	resp, err := c.doRequest("POST", "/config/limiters", limiter)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("创建限流器失败: %s", string(body))
-	}
-
-	return nil
-}
-
-// DeleteLimiter 删除限流器 (幂等)
-func (c *Client) DeleteLimiter(name string) error {
-	path := fmt.Sprintf("/config/limiters/%s", name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) == 0 {
-		logger.Debugf("限流器 %s 不存在，跳过删除", name)
-		return nil
-	}
-
-	resp, err := c.doRequest("DELETE", path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("删除限流器失败: %s", string(body))
-	}
-
-	return nil
-}
-
 // SetObserver 确保节点配置了同一个统计观察器。
 func (c *Client) SetObserver(observer *ObserverConfig) error {
-	path := fmt.Sprintf("/config/observers/%s", observer.Name)
+	path := observerResource.path + "/" + observer.Name
 	current, err := c.resource(path)
 	if err != nil {
 		return err
 	}
 	method := http.MethodPost
 	if len(current) == 0 {
-		path = "/config/observers"
+		path = observerResource.path
 	} else {
 		var existing ObserverConfig
 		if err = json.Unmarshal(current, &existing); err != nil {
@@ -622,7 +508,6 @@ func (c *Client) SetObserver(observer *ObserverConfig) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return bizerrors.ErrTunnelObserverCreateFailed
@@ -631,132 +516,6 @@ func (c *Client) SetObserver(observer *ObserverConfig) error {
 	return nil
 }
 
-// DeleteObserver 删除观察器 (幂等)
 func (c *Client) DeleteObserver(name string) error {
-	path := fmt.Sprintf("/config/observers/%s", name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) == 0 {
-		logger.Debugf("观察器 %s 不存在，跳过删除", name)
-		return nil
-	}
-
-	resp, err := c.doRequest("DELETE", path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("删除观察器失败: %s", string(body))
-	}
-
-	return nil
-}
-
-// CreateCLimiter 创建并发连接数限制器 (幂等)
-func (c *Client) CreateCLimiter(climiter *CLimiterConfig) error {
-	path := fmt.Sprintf("/config/climiters/%s", climiter.Name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) > 0 {
-		logger.Debugf("并发连接限制器 %s 已存在，跳过创建", climiter.Name)
-		return nil
-	}
-
-	resp, err := c.doRequest("POST", "/config/climiters", climiter)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("创建并发连接限制器失败: %s", string(body))
-	}
-
-	return nil
-}
-
-// DeleteCLimiter 删除并发连接数限制器 (幂等)
-func (c *Client) DeleteCLimiter(name string) error {
-	path := fmt.Sprintf("/config/climiters/%s", name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) == 0 {
-		logger.Debugf("并发连接限制器 %s 不存在，跳过删除", name)
-		return nil
-	}
-
-	resp, err := c.doRequest("DELETE", path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("删除并发连接限制器失败: %s", string(body))
-	}
-
-	return nil
-}
-
-// CreateRLimiter 创建请求速率限制器 (幂等)
-func (c *Client) CreateRLimiter(rlimiter *RLimiterConfig) error {
-	path := fmt.Sprintf("/config/rlimiters/%s", rlimiter.Name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) > 0 {
-		logger.Debugf("请求速率限制器 %s 已存在，跳过创建", rlimiter.Name)
-		return nil
-	}
-
-	resp, err := c.doRequest("POST", "/config/rlimiters", rlimiter)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("创建请求速率限制器失败: %s", string(body))
-	}
-
-	return nil
-}
-
-// DeleteRLimiter 删除请求速率限制器 (幂等)
-func (c *Client) DeleteRLimiter(name string) error {
-	path := fmt.Sprintf("/config/rlimiters/%s", name)
-	existing, err := c.resource(path)
-	if err != nil {
-		return err
-	}
-	if len(existing) == 0 {
-		logger.Debugf("请求速率限制器 %s 不存在，跳过删除", name)
-		return nil
-	}
-
-	resp, err := c.doRequest("DELETE", path, nil)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("删除请求速率限制器失败: %s", string(body))
-	}
-
-	return nil
+	return c.deleteResource(observerResource, name)
 }

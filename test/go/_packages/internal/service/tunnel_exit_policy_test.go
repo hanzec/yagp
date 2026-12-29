@@ -7,6 +7,7 @@ import (
 	"yagp/internal/dto"
 	bizerrors "yagp/internal/errors"
 	"yagp/internal/model"
+	"yagp/internal/repository"
 	"yagp/pkg/gost"
 )
 
@@ -26,12 +27,12 @@ func TestEndpointTunnelUsesExitOwnedPolicyAndTransport(t *testing.T) {
 	saveServiceFixtures(t, db, &source, &destination, &replacement)
 	tunnels := NewTunnelService(db)
 	// Older clients may still send tunnel targets and transport; those must not replace the exit policy.
-	tunnel, err := tunnels.Create(&dto.CreateTunnelReq{Name: "exit policy", EntryRuleID: source.ID, ExitRuleID: destination.ID,
+	tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "exit policy", EntryRuleID: source.ID, ExitRuleID: destination.ID,
 		Protocol: "udp", Targets: []string{"obsolete.test:80"}, UseClashRuleset: true, Strategy: "hash"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	assertPolicy := func(want *model.GostRule) {
 		t.Helper()
-		stored, err := tunnels.GetByID(tunnel.ID)
+		stored, err := tunnels.GetGroup(tunnel.ID)
 		requireServiceError(t, err, nil)
 		forward := entryRemote.service(stored.EntryRule.ServiceID)
 		relay := exitRemote.service(stored.ServiceID)
@@ -73,36 +74,44 @@ func TestEndpointTunnelUsesExitOwnedPolicyAndTransport(t *testing.T) {
 	if forward := entryRemote.service(tunnel.EntryRule.ServiceID); forward.Addr != ":18001" || forward.Forwarder.Nodes[0].Addr != "one.test:443" {
 		t.Fatalf("saving edited endpoint changed the live ingress: %+v", forward)
 	}
-	active, err := tunnels.GetByID(tunnel.ID)
+	active, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if active.EntryRule.ListenPort != source.ListenPort || active.ExitRule.ListenPort != oldPort || active.ExitRule.Targets[0] != "one.test:443" {
 		t.Fatalf("running tunnel did not report its applied settings: %+v", active)
 	}
-	listed, total, err := tunnels.List(&dto.TunnelListReq{})
+	listed, total, err := tunnels.ListGroups(&dto.TunnelListReq{})
 	requireServiceError(t, err, nil)
-	if total != 1 || len(listed) != 1 || listed[0].ExitRule.ListenPort != oldPort {
+	if total != 1 || len(listed) != 1 || len(listed[0].Connections) != 1 || listed[0].Connections[0].ExitRule.ListenPort != oldPort {
 		t.Fatalf("tunnel list did not report the applied listener: %+v", listed)
 	}
 	_, err = rules.Create(&dto.CreateRuleReq{Name: "conflicting listener", NodeID: &exit.ID,
 		Role: "exit", Protocol: "tcp", ListenPort: oldPort, Targets: []string{"app.test:443"}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrRulePortExists)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	tunnels = NewTunnelService(db)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertPolicy(&destination)
-	if exitRemote.service(relayServiceName(tunnel.ID)).Addr != ":18004" {
+	if exitRemote.service(model.RelayServiceName(tunnel.ID)).Addr != ":18004" {
 		t.Fatal("restart did not use the current exit listener port")
 	}
 	if forward := entryRemote.service(tunnel.EntryRule.ServiceID); forward.Addr != ":18005" {
 		t.Fatal("restart did not use the current entry listener port")
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	_, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "replacement", EntryRuleID: source.ID, ExitRuleID: replacement.ID,
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	// The previous exit may still own samples from before per-endpoint accounting.
+	repo := repository.NewTunnelRepository(db)
+	requireServiceError(t, repo.RecordRelayTraffic(tunnel.ID, 30, 40, 30, 40, 100), nil)
+	_, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "replacement", EntryRuleID: source.ID, ExitRuleID: replacement.ID,
 		Protocol: "tcp", Targets: []string{"obsolete.test:80"}, Strategy: "hash"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertPolicy(&replacement)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	exits, err := repo.EndpointExitTraffic(destination.ID, replacement.ID)
+	requireServiceError(t, err, nil)
+	if len(exits) != 2 || exits[0].InputBytes != 30 || exits[0].OutputBytes != 40 || !exits[0].Measured || exits[1].Measured {
+		t.Fatalf("changing the exit on the same node moved its historical counters: %+v", exits)
+	}
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 }
 
 func TestEndpointTunnelRejectsRolesInTheWrongDirection(t *testing.T) {
@@ -122,7 +131,7 @@ func TestEndpointTunnelRejectsRolesInTheWrongDirection(t *testing.T) {
 		{destination.ID, source.ID, bizerrors.ErrTunnelEntryInvalid},
 		{source.ID, wrongDestination.ID, bizerrors.ErrTunnelExitInvalid},
 	} {
-		_, err := tunnels.Create(&dto.CreateTunnelReq{Name: "wrong role", EntryRuleID: test.entry, ExitRuleID: test.exit}, testAdmin, testIP, testAgent)
+		_, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "wrong role", EntryRuleID: test.entry, ExitRuleID: test.exit}, testAdmin, testIP, testAgent)
 		requireServiceError(t, err, test.want)
 	}
 }
@@ -140,7 +149,7 @@ func TestExitClashPolicyValidatesIngressAndDrivesRulesetSync(t *testing.T) {
 	}
 	requireServiceError(t, f.db.Model(&f.source).Updates(map[string]any{"protocol": "tcp", "listen_ip": "127.0.0.1"}).Error, nil)
 	requireServiceError(t, f.start(), nil)
-	stored, err := f.service.GetByID(f.tunnel.ID)
+	stored, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	forward := f.entryNode.service(stored.EntryRule.ServiceID)
 	if stored.EntryRule.UseClashRuleset || stored.UseClashRuleset || !stored.ExitRule.UseClashRuleset ||

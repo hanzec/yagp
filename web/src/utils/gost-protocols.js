@@ -25,9 +25,11 @@ export const protocolOptionFields = protocol => {
   return [...new Map(fields.map(field => [field.id, field])).values()]
 }
 
-export const supportedProtocolOptions = (options, mptcpSupported, savedMptcp) => {
-  const supported = { ...options }
+export const protocolOptionsPayload = (form, previous, { sameExit, mptcpSupported }) => {
+  const options = { ...form.protocol_options }
+  if (!Object.keys(options).length && !Object.keys(previous?.protocol_options || {}).length) return {}
   // Older daemons may not report support; keep an unchanged value saved for this exit.
-  if (mptcpSupported !== true && options.mptcp !== savedMptcp) delete supported.mptcp
-  return supported
+  const savedMptcp = sameExit && previous?.protocol === form.protocol ? previous?.protocol_options?.mptcp : undefined
+  if (mptcpSupported !== true && options.mptcp !== savedMptcp) delete options.mptcp
+  return { protocol_options: options }
 }

@@ -112,21 +112,31 @@ describe('node inventory', () => {
     expect(api.getNodeList).toHaveBeenCalledTimes(3)
   })
 
-  it('polls with applied filters while keyword and tag edits remain drafts', async () => {
+  it('polls with trimmed applied filters while keyword and tag edits remain drafts', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const view = open()
     await flushPromises()
-    await view.get('#node-keyword').setValue('first keyword')
-    await view.get('#node-tag-filter').setValue('first tag')
+    const keyword = view.get('#node-keyword')
+    const tag = view.get('#node-tag-filter')
+    const form = view.get('form[aria-label="筛选节点"]')
+    await keyword.setValue('  first keyword  ')
+    await tag.setValue('first tag')
     await vi.advanceTimersByTimeAsync(5000)
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', status: '', tag: '' })
 
-    await view.get('form[aria-label="筛选节点"]').trigger('submit')
+    await form.trigger('submit')
     await flushPromises()
-    await view.get('#node-keyword').setValue('next keyword draft')
-    await view.get('#node-tag-filter').setValue('next tag draft')
+    await keyword.setValue('next keyword draft')
+    await tag.setValue('next tag draft')
     await vi.advanceTimersByTimeAsync(5000)
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: 'first keyword', status: '', tag: 'first tag' })
+
+    await keyword.setValue('   ')
+    await tag.setValue('')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', status: '', tag: '' })
+    expect(view.get('#node-link-7').text()).toBe(primary.name)
   })
 
   it('pauses list and detail polling while the page is hidden and resumes when visible', async () => {
@@ -380,18 +390,22 @@ describe('node inventory', () => {
     expect(cells[3][5].text()).toBe('本期用量未统计 / 1.07 GB')
     expect(cells[4][5].text()).toBe('本期用量0.00 GB / 1.07 GB')
 
-    const [status, pageSize] = view.findAllComponents(ElSelect)
+    const status = view.getComponent(ElSelect)
     status.vm.$emit('update:modelValue', 'online')
     status.vm.$emit('change', 'online')
     await flushPromises()
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', status: 'online', tag: '' })
-    await view.get('button.btn-next').trigger('click')
+    await view.get('[aria-label="节点列表分页"] button.btn-next').trigger('click')
     await flushPromises()
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 2, pageSize: 10, keyword: '', status: 'online', tag: '' })
+    await view.get('#node-keyword').setValue('尚未提交')
+    api.getNodeList.mockClear()
+    const pageSize = view.findAllComponents(ElSelect).find(select => select.props('ariaLabel') === '每页节点数')
     pageSize.vm.$emit('update:modelValue', 20)
     pageSize.vm.$emit('change', 20)
     await flushPromises()
-    expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, keyword: '', status: 'online', tag: '' })
+    expect(api.getNodeList).toHaveBeenCalledExactlyOnceWith({ page: 1, pageSize: 20, keyword: '', status: 'online', tag: '' })
+    expect(view.get('#node-keyword').element.value).toBe('尚未提交')
   })
 
   it('shows connected nodes that need an upgrade in yellow and updates the detail after the upgrade', async () => {
@@ -725,11 +739,11 @@ describe('node registration and quota settings', () => {
     const name = form.get('[placeholder="例如 华东入口"]')
     expect(form.text()).toContain('流量上限（GB，可选）')
     await name.setValue(newNode.name)
-    for (const invalid of ['1e2', '.00000000001', '999999999999']) {
+    for (const invalid of ['1e2', '.0000000005', '1.0000000001', '9007199.254740992', '999999999999']) {
       await form.get(quotaInput).setValue(invalid)
       await click(dialog(view, '添加节点'), '添加节点')
       expect(api.createNode).not.toHaveBeenCalled()
-      await vi.waitFor(() => expect(form.text()).toContain('请输入 0 或至少 1 字节'))
+      await vi.waitFor(() => expect(form.text()).toContain('精确到整字节'))
       expect(document.activeElement).toBe(form.get(quotaInput).element)
     }
     await form.get(quotaInput).setValue(' .5 ')
@@ -747,6 +761,20 @@ describe('node registration and quota settings', () => {
       "--host 'panel.example.com' --token 'secret'"
     )
     expect(messages.success).toHaveBeenCalledWith('节点已添加')
+  })
+
+  it('displays and submits exact byte limits near the largest supported quota', async () => {
+    api.getNodeList.mockResolvedValueOnce(list([{ ...primary, traffic_limit_bytes: 9_007_199_254_740_990 }]))
+    api.updateNode.mockResolvedValue(response(primary))
+    const view = open()
+    await flushPromises()
+    await click(view, '配置')
+    const input = editForm(view, settingsTitle).get(quotaInput)
+    expect(input.element.value).toBe('9007199.25474099')
+    await input.setValue('9007199.254740988')
+    await click(dialog(view, settingsTitle), '保存更改')
+    expect(api.updateNode).toHaveBeenCalledExactlyOnceWith(primary.id,
+      expect.objectContaining({ traffic_limit_bytes: 9_007_199_254_740_988 }))
   })
 
   it('omits unchanged quota values during updates and sends explicit changes', async () => {
@@ -1063,6 +1091,8 @@ describe('node actions', () => {
     await settings.get('#tab-danger').trigger('click')
     messages.confirm.mockRejectedValueOnce('cancel')
     await click(settings, '删除节点')
+    expect(messages.confirm).toHaveBeenCalledWith(`确定要删除节点「${primary.name}」吗？`, '删除节点',
+      expect.objectContaining({ confirmButtonText: '删除节点' }))
     expect(api.deleteNode).not.toHaveBeenCalled()
     await click(settings, '删除节点')
     expect(logger).toHaveBeenCalledWith('删除节点失败:', failure)

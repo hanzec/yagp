@@ -7,7 +7,7 @@ import { getRoutingNodes } from '@/api/node'
 import { getGostRulesets } from '@/api/system'
 import { checkRuleListener, createRule, getRuleList, updateRule } from '@/api/rule'
 import { createTunnel, getTunnelList, updateTunnel } from '@/api/tunnel'
-import { button, choose, command, field, mountInventory, result, row } from './inventory-fixtures'
+import { button, choose, command, createTunnelRouter, dialog, field, findProtocolOption, mountInventory, result, row, selectField } from './inventory-fixtures'
 
 vi.mock('@/api/node', () => ({ getRoutingNodes: vi.fn() }))
 vi.mock('@/api/system', () => ({ getGostRulesets: vi.fn() }))
@@ -28,9 +28,8 @@ const source = { id: 11, name: '源端点', node_id: ingress.id, node: ingress, 
 const destination = { id: 12, name: '旧目的端点', node_id: supported.id, node: supported, protocol: 'tcp', listen_ip: '', listen_port: 9443, status: 'stopped' }
 const otherDestination = { ...destination, id: 13, name: '另一目的端点', node_id: unknown.id, node: unknown }
 const exitRule = { ...destination, name: '出口端点', role: 'exit', targets: ['app.example:443'], protocol_options: { mptcp: 'true' } }
-const selectField = (wrapper, prop) => field(wrapper, prop).getComponent(ElSelect)
-const dialog = wrapper => wrapper.get('[role="dialog"]')
-const mptcpField = wrapper => wrapper.find('[data-protocol-option="mptcp"]')
+const mountTunnels = async () => mountInventory(Tunnels, [await createTunnelRouter(Tunnels)])
+const mptcpField = wrapper => findProtocolOption(wrapper, 'mptcp')
 
 beforeEach(() => {
   getRoutingNodes.mockResolvedValue([ingress, supported, unknown, unsupported])
@@ -51,43 +50,38 @@ describe('Multipath TCP node capability', () => {
     await field(editor, 'name').get('input').setValue('新出口')
     await field(editor, 'listen_port').get('input').setValue('9443')
     await editor.get('input[aria-label="目标地址 1"]').setValue('app.example:443')
-    expect(mptcpField(editor).exists()).toBe(false)
+    expect(mptcpField(editor)).toBeUndefined()
     await choose(selectField(editor, 'node_id'), unsupported.id)
-    expect(mptcpField(editor).exists()).toBe(false)
+    expect(mptcpField(editor)).toBeUndefined()
     await choose(selectField(editor, 'node_id'), supported.id)
-    expect(mptcpField(editor).exists()).toBe(true)
+    expect(mptcpField(editor)).toBeDefined()
     await editor.get('.gost-transport-options [role="button"]').trigger('click')
     await choose(mptcpField(editor).getComponent(ElSelect), 'true')
     await choose(selectField(editor, 'node_id'), unknown.id)
-    expect(mptcpField(editor).exists()).toBe(false)
+    expect(mptcpField(editor)).toBeUndefined()
     await button(editor, '创建端点').trigger('click')
     await flushPromises()
     expect(createRule).toHaveBeenCalledWith(expect.objectContaining({ node_id: unknown.id, protocol_options: {} }))
   })
 
-  it('retains a saved value when editing the same exit before its daemon reports capabilities', async () => {
+  it('retains unconfirmed Multipath TCP when editing the same exit but drops it from a subsequent copy', async () => {
     const saved = { ...exitRule, node: unknown, node_id: unknown.id }
     getRuleList.mockResolvedValue(result([saved]))
     const wrapper = mountInventory(Rules)
     await flushPromises()
     await wrapper.get('[aria-label="编辑 出口端点"]').trigger('click')
     const editor = dialog(wrapper)
-    expect(mptcpField(editor).exists()).toBe(false)
+    expect(mptcpField(editor)).toBeUndefined()
     await field(editor, 'remark').get('textarea').setValue('更新备注')
     await button(editor, '保存端点').trigger('click')
     await flushPromises()
     expect(updateRule).toHaveBeenCalledWith(saved.id, expect.objectContaining({ remark: '更新备注', protocol_options: { mptcp: 'true' } }))
-  })
 
-  it('drops unconfirmed saved Multipath TCP when copying an exit', async () => {
-    getRuleList.mockResolvedValue(result([{ ...exitRule, node: unknown, node_id: unknown.id }]))
-    const wrapper = mountInventory(Rules)
-    await flushPromises()
     await command(row(wrapper, exitRule.name), 'copy')
-    const editor = dialog(wrapper)
-    expect(mptcpField(editor).exists()).toBe(false)
-    await field(editor, 'listen_port').get('input').setValue('9444')
-    await button(editor, '创建端点').trigger('click')
+    const copy = dialog(wrapper)
+    expect(mptcpField(copy)).toBeUndefined()
+    await field(copy, 'listen_port').get('input').setValue('9444')
+    await button(copy, '创建端点').trigger('click')
     await flushPromises()
     expect(createRule).toHaveBeenCalledWith(expect.objectContaining({ node_id: unknown.id, protocol_options: {} }))
   })
@@ -98,7 +92,7 @@ describe('Multipath TCP node capability', () => {
     const wrapper = mountInventory(Rules)
     await flushPromises()
     await wrapper.get('[aria-label="编辑 出口端点"]').trigger('click')
-    expect(mptcpField(dialog(wrapper)).exists()).toBe(true)
+    expect(mptcpField(dialog(wrapper))).toBeDefined()
   })
 
   it('prefers the current node capability over an older endpoint snapshot', async () => {
@@ -107,12 +101,12 @@ describe('Multipath TCP node capability', () => {
     const wrapper = mountInventory(Rules)
     await flushPromises()
     await wrapper.get('[aria-label="编辑 出口端点"]').trigger('click')
-    expect(mptcpField(dialog(wrapper)).exists()).toBe(false)
+    expect(mptcpField(dialog(wrapper))).toBeUndefined()
   })
 
   it('uses only the exit capability for a linked tunnel summary', async () => {
     getRuleList.mockResolvedValue(result([source, exitRule, { ...otherDestination, role: 'exit', targets: ['app.example:443'], protocol_options: { mptcp: 'true' } }]))
-    const wrapper = mountInventory(Tunnels)
+    const wrapper = await mountTunnels()
     await flushPromises()
     await button(wrapper, '添加隧道').trigger('click')
     await flushPromises()
@@ -125,7 +119,7 @@ describe('Multipath TCP node capability', () => {
   })
 
   it('drops hidden Multipath TCP when creating a tunnel after switching its exit', async () => {
-    const wrapper = mountInventory(Tunnels)
+    const wrapper = await mountTunnels()
     await flushPromises()
     await button(wrapper, '添加隧道').trigger('click')
     await flushPromises()
@@ -137,7 +131,7 @@ describe('Multipath TCP node capability', () => {
     await editor.get('.gost-transport-options [role="button"]').trigger('click')
     await choose(mptcpField(editor).getComponent(ElSelect), 'true')
     await choose(selectField(editor, 'exit_rule_id'), otherDestination.id)
-    expect(mptcpField(editor).exists()).toBe(false)
+    expect(mptcpField(editor)).toBeUndefined()
     await button(editor, '下一步').trigger('click')
     await flushPromises()
     await button(editor, '添加并启动').trigger('click')
@@ -153,11 +147,11 @@ describe('Multipath TCP node capability', () => {
     }
     getRuleList.mockResolvedValue(result([source, otherDestination, { ...destination, node: unsupported, node_id: unsupported.id }]))
     getTunnelList.mockResolvedValue(result([saved]))
-    const wrapper = mountInventory(Tunnels)
+    const wrapper = await mountTunnels()
     await flushPromises()
     await command(row(wrapper, saved.name), 'edit')
     const editor = dialog(wrapper)
-    expect(mptcpField(editor).exists()).toBe(false)
+    expect(mptcpField(editor)).toBeUndefined()
     if (changed) await choose(selectField(editor, 'exit_rule_id'), destination.id)
     await field(editor, 'remark').get('textarea').setValue('更新备注')
     await button(editor, '保存更改').trigger('click')
@@ -173,11 +167,11 @@ describe('Multipath TCP node capability', () => {
     }
     getTunnelList.mockResolvedValue(result([saved]))
     getRoutingNodes.mockReturnValue(new Promise(() => {}))
-    const wrapper = mountInventory(Tunnels)
+    const wrapper = await mountTunnels()
     await flushPromises()
     await command(row(wrapper, saved.name), 'edit')
     const editor = dialog(wrapper)
-    expect(mptcpField(editor).exists()).toBe(true)
+    expect(mptcpField(editor)).toBeDefined()
     await field(editor, 'remark').get('textarea').setValue('更新备注')
     await button(editor, '保存更改').trigger('click')
     await flushPromises()

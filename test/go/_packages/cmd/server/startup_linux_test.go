@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"yagp/internal/model"
 	"yagp/pkg/nodegrpc"
 )
 
@@ -91,8 +92,11 @@ func TestServerStartupAndSignalShutdown(t *testing.T) {
 	reportAddress := reports.Addr().String()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	config := fmt.Sprintf("host: 127.0.0.1\nserver:\n  port: %q\n  mode: release\ndatabase:\n  type: sqlite\n  path: %q\nreport:\n  listen: %q\nlog:\n  level: info\n  output: stdout\n", address, filepath.Join(dir, "panel.db"), reportAddress)
-	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+	dbPath := filepath.Join(dir, "panel.db")
+	// Recreating the singleton must not depend on the table's next auto-increment ID.
+	prepareStartupDatabase(t, dbPath, true, "INSERT INTO system_configs (id) VALUES (7); DELETE FROM system_configs")
+	contents := fmt.Sprintf("host: 127.0.0.1\nserver:\n  port: %q\n  mode: release\ndatabase:\n  type: sqlite\n  path: %q\nreport:\n  listen: %q\nlog:\n  level: info\n  output: stdout\n", address, dbPath, reportAddress)
+	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -209,5 +213,11 @@ func TestServerStartupAndSignalShutdown(t *testing.T) {
 	<-done
 	if waitErr != nil || !bytes.Contains(output.Bytes(), []byte("yagp 正在关闭")) {
 		t.Fatalf("graceful shutdown failed: %v\n%s", waitErr, &output)
+	}
+
+	db := testSQLiteAt(t, dbPath)
+	var settings []model.SystemConfig
+	if err := db.Find(&settings).Error; err != nil || len(settings) != 1 || settings[0].ID != 1 {
+		t.Fatalf("startup did not restore a single settings row at ID 1, rows = %d, err = %v", len(settings), err)
 	}
 }

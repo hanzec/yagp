@@ -1,8 +1,6 @@
 package repository
 
-import (
-	"gorm.io/gorm"
-)
+import "gorm.io/gorm"
 
 // BaseRepository 基础仓库
 type BaseRepository struct {
@@ -14,72 +12,45 @@ func NewBaseRepository(db *gorm.DB) *BaseRepository {
 	return &BaseRepository{DB: db}
 }
 
-// Pagination 分页参数
-type Pagination struct {
-	Page     int   `json:"page"`
-	PageSize int   `json:"pageSize"`
-	Total    int64 `json:"total"`
+// PageQuery 接收已经由列表请求校验并补齐默认值的分页参数。
+type PageQuery struct {
+	page, pageSize int
+	filters        []pageFilter
 }
 
-// GetOffset 获取偏移量
-func (p *Pagination) GetOffset() int {
-	if p.Page <= 0 {
-		p.Page = 1
-	}
-	if p.PageSize <= 0 {
-		p.PageSize = 10
-	}
-	if p.PageSize > 100 {
-		p.PageSize = 100
-	}
-	return (p.Page - 1) * p.PageSize
+type pageFilter struct {
+	query string
+	args  []any
 }
 
-// QueryOption 查询选项
-type QueryOption struct {
-	Preloads   []string       // 预加载关联
-	Orders     []string       // 排序
-	Conditions map[string]any // 条件过滤
-	Pagination *Pagination    // 分页
+func NewPageQuery(page, pageSize int) *PageQuery {
+	return &PageQuery{page: page, pageSize: pageSize}
 }
 
-// ApplyConditions 应用查询条件(不包含分页)
-func ApplyConditions(db *gorm.DB, opt *QueryOption) *gorm.DB {
-	if opt == nil {
-		return db
-	}
-
-	// 预加载关联
-	for _, preload := range opt.Preloads {
-		db = db.Preload(preload)
-	}
-
-	// 条件过滤
-	for key, value := range opt.Conditions {
-		// 如果 value 是切片类型,需要展开参数
-		if slice, ok := value.([]interface{}); ok {
-			db = db.Where(key, slice...)
-		} else {
-			db = db.Where(key, value)
-		}
-	}
-
-	// 排序
-	for _, order := range opt.Orders {
-		db = db.Order(order)
-	}
-
-	return db
+func (q *PageQuery) Where(query string, args ...any) *PageQuery {
+	q.filters = append(q.filters, pageFilter{query, args})
+	return q
 }
 
-// ApplyPagination 应用分页
-func ApplyPagination(db *gorm.DB, opt *QueryOption) *gorm.DB {
-	if opt == nil || opt.Pagination == nil {
-		return db
+func listPage[T any](db *gorm.DB, q *PageQuery) ([]T, int64, error) {
+	for _, filter := range q.filters {
+		db = db.Where(filter.query, filter.args...)
 	}
-
-	db = db.Offset(opt.Pagination.GetOffset()).Limit(opt.Pagination.PageSize)
-	return db
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	// 先比较页码，避免超大页码在计算偏移量时溢出。
+	if total == 0 || q.pageSize == 0 || int64(q.page-1) > (total-1)/int64(q.pageSize) {
+		return []T{}, total, nil
+	}
+	db = db.Offset((q.page - 1) * q.pageSize).Limit(q.pageSize)
+	// Batch inserts can give rows on different pages the same creation time.
+	var rows []T
+	if err := db.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
 }
 
 // UpdateField 更新单个字段

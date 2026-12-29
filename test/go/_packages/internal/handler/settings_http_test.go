@@ -56,9 +56,9 @@ func TestSystemHTTPSettingsAndRulesets(t *testing.T) {
 		t.Fatalf("updated system config: %+v", full)
 	}
 	reply := f.request(t, "GET", "/system/public-config", "", 200)
-	public := handlerData[dto.PublicSystemConfigResp](t, reply)
-	if public.SiteTitle != "Forwarding panel" || public.Host != "panel.example" || public.Version != buildinfo.Version ||
-		strings.Contains(string(reply.Data), "mail-password") {
+	public := handlerData[map[string]string](t, reply)
+	if public["siteTitle"] != full.Config.SiteTitle || public["logoUrl"] != full.Config.LogoURL || public["copyright"] != full.Config.Copyright ||
+		public["host"] != "panel.example" || public["version"] != buildinfo.Version || strings.Contains(string(reply.Data), "mail-password") {
 		t.Fatalf("public config: %s", reply.Data)
 	}
 
@@ -217,25 +217,29 @@ func TestSystemHTTPBackupCancellation(t *testing.T) {
 func TestSystemHTTPEmail(t *testing.T) {
 	f := newHandlerHTTPFixture(t)
 	f.registerSettings()
-	f.request(t, "POST", "/system/email/test", "{", 400)
-	f.request(t, "POST", "/system/email/test", "{}", 500)
+	const path = "/system/email/test"
+	f.request(t, "POST", path, "{", 400)
+	f.request(t, "POST", path, "{}", 500)
 
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	result := make(chan error, 1)
-	go func() { result <- receiveTestEmail(listener) }()
-	port := listener.Addr().(*net.TCPAddr).Port
-	body := fmt.Sprintf(`{"host":"127.0.0.1","port":%d,"username":"user","password":"password","fromEmail":"admin@example.org","toEmail":"test@example.org"}`, port)
-	f.request(t, "POST", "/system/email/test", body, 200)
-	if err := <-result; err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ name, to, recipient string }{
+		{"default recipient", "", "admin@example.org"},
+		{"explicit recipient", "test@example.org", "test@example.org"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			mustSucceed(t, err)
+			defer listener.Close()
+			result := make(chan error, 1)
+			go func() { result <- receiveTestEmail(listener, tc.recipient) }()
+			port := listener.Addr().(*net.TCPAddr).Port
+			body := fmt.Sprintf(`{"host":"127.0.0.1","port":%d,"username":"user","password":"password","fromEmail":"admin@example.org","toEmail":%q}`, port, tc.to)
+			f.request(t, "POST", path, body, 200)
+			mustSucceed(t, <-result)
+		})
 	}
 }
 
-func receiveTestEmail(listener net.Listener) error {
+func receiveTestEmail(listener net.Listener, recipient string) error {
 	conn, err := listener.Accept()
 	if err != nil {
 		return err
@@ -253,10 +257,10 @@ func receiveTestEmail(listener net.Listener) error {
 		command string
 		reply   string
 	}{
-		{"EHLO ", "250-localhost\r\n250 AUTH PLAIN"},
+		{"EHLO localhost", "250-localhost\r\n250 AUTH PLAIN"},
 		{"AUTH PLAIN ", "235 authenticated"},
 		{"MAIL FROM:<admin@example.org>", "250 sender"},
-		{"RCPT TO:<test@example.org>", "250 recipient"},
+		{"RCPT TO:<" + recipient + ">", "250 recipient"},
 		{"DATA", "354 send mail"},
 	}
 	for _, exchange := range exchanges {
@@ -269,7 +273,7 @@ func receiveTestEmail(listener net.Listener) error {
 		}
 	}
 	data, err := reader.ReadDotBytes()
-	if err != nil || !strings.Contains(string(data), "Subject: yagp 测试邮件") || !strings.Contains(string(data), "To: test@example.org") {
+	if err != nil || !strings.Contains(string(data), "Subject: yagp 测试邮件\n") || !strings.Contains(string(data), "To: "+recipient+"\n") {
 		return fmt.Errorf("test email %q: %v", data, err)
 	}
 	if err := writer.PrintfLine("250 queued"); err != nil {

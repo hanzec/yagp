@@ -54,7 +54,7 @@
                 </td>
                 <td v-for="direction in trafficDirections" :key="direction.key">
                   <span class="ops-mono">{{ formatRate(exitRate(exit, direction.key)) }}</span>
-                  <p class="traffic-note">累计 {{ exit.measured ? formatTraffic(exit[direction.key]) : '—' }}</p>
+                  <p class="traffic-note">累计 {{ exit.measured ? formatBytes(exit[direction.key]) : '—' }}</p>
                 </td>
               </tr>
             </tbody>
@@ -132,7 +132,7 @@
         <dl class="runtime-list">
           <div><dt>面板版本</dt><dd class="ops-mono">{{ stats.version || '—' }}</dd></div>
           <div><dt>数据库</dt><dd class="ops-mono">{{ databaseLabel }}</dd></div>
-          <div><dt>状态获取时间</dt><dd class="ops-mono"><time :datetime="updatedAt.toISOString()">{{ timeFormat.format(updatedAt) }}</time></dd></div>
+          <div><dt>状态获取时间</dt><dd class="ops-mono"><time :datetime="updatedAt.toISOString()">{{ formatDateTime(updatedAt) }}</time></dd></div>
         </dl>
       </section>
     </div>
@@ -153,9 +153,9 @@
           <thead><tr><th scope="col">时间</th><th scope="col">执行者</th><th scope="col">操作</th><th scope="col">详情</th></tr></thead>
           <tbody>
             <tr v-for="row in recentLogs" :key="row.id">
-              <td class="ops-mono"><time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></td>
+              <td class="ops-mono"><time :datetime="row.created_at">{{ formatDateTime(row.created_at) }}</time></td>
               <td>{{ row.username || '—' }}</td>
-              <td><span class="ops-status" :class="actionLabels[row.action]?.[1] || 'is-muted'">{{ actionLabels[row.action]?.[0] || row.action }}</span></td>
+              <td><StatusBadge :state="auditActions[row.action]" :fallback="row.action || '—'" /></td>
               <td class="overview-log-detail">{{ row.details || '—' }}</td>
             </tr>
           </tbody>
@@ -174,10 +174,15 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { auditActions } from '@/utils/status'
+import { formatDateTime } from '@/utils/date-time'
+import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, Connection, Cpu, DataAnalysis, Document, Monitor, Switch } from '@element-plus/icons-vue'
 import { getLogList } from '@/api/log'
 import { getDashboardStats } from '@/api/stats'
+import { useInventoryPolling } from '@/utils/inventory-list'
+import { formatBytes } from '@/utils/node-display'
 
 const stats = ref(null)
 const updatedAt = ref(null)
@@ -188,35 +193,16 @@ const logsLoading = ref(false)
 const logsError = ref(false)
 const previousTraffic = ref(null)
 const sampleSeconds = ref(0)
-let pollTimer
 
-const actionLabels = {
-  create: ['创建', 'is-success'],
-  update: ['更新', 'is-warning'],
-  delete: ['删除', 'is-danger'],
-  start: ['启动', 'is-success'],
-  stop: ['停止', 'is-muted'],
-  auto_upgrade: ['自动升级', 'is-muted']
-}
 const countFormat = new Intl.NumberFormat('zh-CN')
-const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
 const formatCount = (value) => value == null ? '—' : countFormat.format(value)
-const formatTime = (value) => value ? timeFormat.format(new Date(value)) : '—'
 const trafficDirections = [{ key: 'input_bytes', label: '入站' }, { key: 'output_bytes', label: '出站' }]
-const trafficUnits = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB']
-const trafficFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
-
-function formatTraffic(bytes) {
-  const index = Math.min(Math.floor(Math.log10(Math.max(1, bytes)) / 3), trafficUnits.length - 1)
-  return `${trafficFormat.format(bytes / 1000 ** index)} ${trafficUnits[index]}`
-}
-
-const formatRate = (bytes) => bytes == null ? '—' : `${formatTraffic(bytes)}/s`
+const formatRate = (bytes) => bytes == null ? '—' : `${formatBytes(bytes)}/s`
 const traffic = computed(() => stats.value?.traffic)
 const previousExits = computed(() => new Map(previousTraffic.value?.exits.map((exit) => [exit.key, exit])))
 const hasPendingExits = computed(() => traffic.value?.exits.some((exit) => exit.running && !exit.measured))
 const hasMeasuredExits = computed(() => traffic.value?.exits.some((exit) => exit.measured))
-const totalTrafficLabel = (bytes) => traffic.value.exits.length && !hasMeasuredExits.value ? '—' : formatTraffic(bytes)
+const totalTrafficLabel = (bytes) => traffic.value.exits.length && !hasMeasuredExits.value ? '—' : formatBytes(bytes)
 
 function trafficRate(current, previous) {
   return previous == null || current < previous || sampleSeconds.value <= 0 || statsError.value
@@ -293,13 +279,8 @@ function refreshOverview() {
   loadRecentLogs()
 }
 
-onMounted(() => {
-  refreshOverview()
-  pollTimer = window.setInterval(() => {
-    if (!document.hidden) refreshOverview()
-  }, 5000)
-})
-onBeforeUnmount(() => window.clearInterval(pollTimer))
+onMounted(refreshOverview)
+useInventoryPolling(refreshOverview)
 </script>
 
 <style scoped>

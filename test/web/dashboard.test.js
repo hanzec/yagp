@@ -90,7 +90,7 @@ describe('Dashboard overview', () => {
     expect(getDashboardStats).toHaveBeenCalledTimes(1)
     expect(getLogList).toHaveBeenCalledTimes(1)
     resolveStats({ data: resources })
-    resolveLogs({ data: { list: logs } })
+    resolveLogs({ data: { list: [...logs, { id: 3, created_at: 'invalid' }] } })
     await flushPromises()
 
     expect(page.get('[aria-label="资源概况"]').attributes('aria-busy')).toBe('false')
@@ -105,10 +105,12 @@ describe('Dashboard overview', () => {
     expect(Date.parse(page.get('.runtime-list time').attributes('datetime'))).not.toBeNaN()
     const entries = page.findAll('.overview-activity tbody tr')
     expect(entries[0].text()).toContain('alice')
-    expect(entries[0].text()).toContain('创建')
+    expect(entries[0].get('.ops-status.is-success').text()).toBe('创建')
     expect(entries[0].text()).toContain('Added a node')
     expect(entries[0].get('time').attributes('datetime')).toBe(logs[0].created_at)
+    expect(entries[0].get('time').text()).toBe(new Date(logs[0].created_at).toLocaleString('zh-CN', { hour12: false }))
     expect(entries[1].findAll('td').map((item) => item.text())).toEqual(['—', '—', 'custom', '—'])
+    expect(entries[2].get('time').text()).toBe('—')
     expect(page.find('a[href="/nodes"]').exists()).toBe(false)
     expect(page.get('a[href="/logs"]').text()).toContain('查看全部')
   })
@@ -169,6 +171,19 @@ describe('Dashboard overview', () => {
     await pollOverview()
     expect(page.findAll('.runtime-list dd').slice(0, 2).map((item) => item.text())).toEqual(['—', '—'])
     expect(page.findAll('.kpi-value').at(-1).text()).toBe('—')
+  })
+
+  it('keeps fractional byte rates and formats large counters with decimal units', async () => {
+    const sample = input => {
+      const exit = { ...resources.traffic.exits[0], input_bytes: input, output_bytes: 1e18 }
+      return { data: { ...resources, traffic: { input_bytes: input, output_bytes: exit.output_bytes, exits: [exit] } } }
+    }
+    getDashboardStats.mockResolvedValueOnce(sample(0)).mockResolvedValueOnce(sample(1))
+    getLogList.mockResolvedValue({ data: { list: [] } })
+    const page = await mountOverview()
+    await flushPromises()
+    await pollOverview()
+    expect(page.findAll('.traffic-metric .ops-mono').map(item => item.text())).toEqual(['1 EB', '0.2 B/s', '0 B/s'])
   })
 
   it('updates total and exit rates automatically and renders a shared exit once', async () => {

@@ -153,7 +153,7 @@ func ReadUpgradeStatus(ctx context.Context, cfg Config, configPath string) (Upgr
 		status.SystemdVersion = runningSystemdVersion(ctx)
 	}
 	status.Supported = supported
-	status.RuntimeUpdateRequired = runtimeUpdateRequired(cfg, configPath, systemdUnitDir)
+	status.RuntimeUpdateRequired = supported && runtimeUpdateRequired(cfg, configPath, systemdUnitDir)
 	status.DaemonVersion = buildinfo.Version
 	return status, nil
 }
@@ -280,14 +280,9 @@ func upgradeCommand(ctx context.Context, command string, args ...string) error {
 }
 
 func writeUpgradeStatus(dir string, status UpgradeStatus) error {
-	file, err := os.CreateTemp(dir, ".upgrade-status-*")
+	data, err := json.Marshal(status)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(file.Name())
-	err = json.NewEncoder(file).Encode(status)
-	if err = errors.Join(err, file.Close()); err != nil {
-		return err
-	}
-	return os.Rename(file.Name(), filepath.Join(dir, upgradeStatusFile))
+	return WriteNodeFile(filepath.Join(dir, upgradeStatusFile), append(data, '\n'))
 }

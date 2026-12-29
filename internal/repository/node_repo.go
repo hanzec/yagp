@@ -193,21 +193,28 @@ func (r *NodeRepository) FindByID(id uint) (*model.GostNode, error) {
 	return &node, nil
 }
 
-// FindByIDWithRelations 根据 ID 查询节点（包含关联）
-func (r *NodeRepository) FindByIDWithRelations(id uint) (*model.GostNode, error) {
-	var node model.GostNode
-	err := r.DB.Preload("Rules").Preload("EntryTunnels").Preload("ExitTunnels").First(&node, id).Error
-	if err != nil {
-		return nil, err
-	}
-	return &node, nil
+type NodeDeletionCheck struct {
+	Name       string
+	HasRules   bool
+	HasTunnels bool
+}
+
+func (r *NodeRepository) FindForDeletion(id uint) (NodeDeletionCheck, error) {
+	var node NodeDeletionCheck
+	rules := r.DB.Model(&model.GostRule{}).Select("1").Where("node_id = ?", id)
+	err := r.DB.Model(&model.GostNode{}).
+		Select("name, EXISTS (?) AS has_rules, EXISTS (?) AS has_tunnels", rules, tunnelIDsForNode(r.DB, id)).
+		Where("id = ?", id).Take(&node).Error
+	return node, err
+}
+
+func tunnelIDsForNode(db *gorm.DB, nodeID uint) *gorm.DB {
+	return db.Model(&model.GostTunnel{}).Select("id").
+		Where("entry_node_id = ? OR exit_node_id = ?", nodeID, nodeID)
 }
 
 // List 查询节点列表
-func (r *NodeRepository) List(opt *QueryOption, tag string) ([]model.GostNode, int64, error) {
-	var nodes []model.GostNode
-	var total int64
-
+func (r *NodeRepository) List(opt *PageQuery, tag string) ([]model.GostNode, int64, error) {
 	db := r.DB.Model(&model.GostNode{})
 	if tag != "" {
 		if db.Dialector.Name() == "mysql" {
@@ -217,27 +224,7 @@ func (r *NodeRepository) List(opt *QueryOption, tag string) ([]model.GostNode, i
 		}
 	}
 
-	// 应用条件过滤（统计总数前）
-	db = ApplyConditions(db, opt)
-
-	// 统计总数（包含过滤条件）
-	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	// 默认按创建时间倒序
-	if opt == nil || len(opt.Orders) == 0 {
-		db = db.Order("created_at DESC")
-	}
-
-	// 应用分页
-	db = ApplyPagination(db, opt)
-
-	if err := db.Find(&nodes).Error; err != nil {
-		return nil, 0, err
-	}
-
-	return nodes, total, nil
+	return listPage[model.GostNode](db, opt)
 }
 
 func (r *NodeRepository) RoutingOptions(ctx context.Context, before uint) ([]model.RoutingNodeOption, uint, error) {

@@ -21,14 +21,8 @@ func TestTunnelHTTPGroupsDirectedCycleAndRetainsProbeHistory(t *testing.T) {
 	f := newHandlerHTTPFixture(t)
 	f.registerForwarding()
 	f.engine.GET("/dashboard/stats", NewStatsHandler(service.NewStatsService(f.db)).GetDashboard)
-	must := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	nodes := []model.GostNode{{Name: "A", IPv4: "192.0.2.1"}, {Name: "B"}, {Name: "C"}, {Name: "D"}, {Name: "E"}}
-	must(f.db.Create(&nodes).Error)
+	mustSucceed(t, f.db.Create(&nodes).Error)
 	a, b, c := nodes[0].ID, nodes[1].ID, nodes[2].ID
 	legacy := []model.GostTunnel{
 		{Name: "A to C", EntryNodeID: a, ExitNodeID: c, RelayPort: 8443, Status: model.TunnelStatusRunning, ChainID: "saved-first"},
@@ -37,13 +31,13 @@ func TestTunnelHTTPGroupsDirectedCycleAndRetainsProbeHistory(t *testing.T) {
 		{Name: "another A to C", EntryNodeID: a, ExitNodeID: c},
 		{Name: "D to E", EntryNodeID: nodes[3].ID, ExitNodeID: nodes[4].ID},
 	}
-	must(f.db.Create(&legacy).Error)
-	must(f.db.Create(&model.TunnelGroup{ID: legacy[0].ID, EntryNodeID: a, ExitNodeID: c, Name: "Saved loop"}).Error)
-	must(f.db.Create(&model.TunnelGroup{ID: legacy[1].ID, EntryNodeID: c, ExitNodeID: b, Name: "Former group"}).Error)
+	mustSucceed(t, f.db.Create(&legacy).Error)
+	mustSucceed(t, f.db.Create(&model.TunnelGroup{ID: legacy[0].ID, EntryNodeID: a, ExitNodeID: c, Name: "Saved loop"}).Error)
+	mustSucceed(t, f.db.Create(&model.TunnelGroup{ID: legacy[1].ID, EntryNodeID: c, ExitNodeID: b, Name: "Former group"}).Error)
 	f.migrateTunnelGroups(t)
-	must(f.db.AutoMigrate(&model.TunnelProbeSample{}))
+	mustSucceed(t, f.db.AutoMigrate(&model.TunnelProbeSample{}))
 	sampledAt := time.Now().Add(-time.Minute).Unix()
-	must(f.db.Create(&[]model.TunnelProbeSample{
+	mustSucceed(t, f.db.Create(&[]model.TunnelProbeSample{
 		{TunnelID: legacy[0].ID, SampledAt: sampledAt, Status: model.TunnelProbeSuccessful, LatencyMS: new(10.0)},
 		{TunnelID: legacy[1].ID, SampledAt: sampledAt, Status: model.TunnelProbeSuccessful, LatencyMS: new(30.0)},
 		{TunnelID: legacy[4].ID, SampledAt: sampledAt, Status: model.TunnelProbeFailed},
@@ -132,6 +126,73 @@ func TestTunnelHTTPJoinsExistingTunnelsThroughABridge(t *testing.T) {
 	if page.Total != 0 {
 		t.Fatalf("delete left paths from the merged tunnel: %+v", page)
 	}
+}
+
+func TestTunnelHTTPGroupWritesRollBackAndAuditOnlyAfterCommit(t *testing.T) {
+	f := newHandlerHTTPFixture(t)
+	f.registerForwarding()
+	nodes := []model.GostNode{{Name: "entry", IPv4: "192.0.2.1"}, {Name: "exit"}}
+	mustSucceed(t, f.db.Create(&nodes).Error)
+	entry, exit := nodes[0].ID, nodes[1].ID
+	links := []model.GostTunnel{
+		{Name: "first", EntryNodeID: entry, ExitNodeID: exit, RelayPort: 8443, AutoAllowlist: true},
+		{Name: "second", EntryNodeID: entry, ExitNodeID: exit, RelayPort: 8444, AutoAllowlist: true},
+	}
+	mustSucceed(t, f.db.Create(&links).Error)
+	f.migrateTunnelGroups(t)
+	path := fmt.Sprintf("/tunnels/%d", links[0].ID)
+	checkGroup := func(want []uint) {
+		t.Helper()
+		group := handlerData[service.TunnelGroupView](t, f.request(t, "GET", path, "", 200))
+		if len(group.Connections) != len(links) {
+			t.Fatalf("expected both connections, got %d", len(group.Connections))
+		}
+		for i, link := range group.Connections {
+			if link.ID != links[i].ID || link.AutoAllowlist != (want == nil) || !slices.Equal(link.AllowlistNodeIDs, want) {
+				t.Fatalf("connection %d has automatic=%t, allowlist=%v, want %v", link.ID, link.AutoAllowlist, link.AllowlistNodeIDs, want)
+			}
+		}
+	}
+	checkAudit := func(actions ...string) {
+		t.Helper()
+		var logs []model.OperationLog
+		mustSucceed(t, f.db.Order("id").Find(&logs).Error)
+		if len(logs) != len(actions) {
+			t.Fatalf("got %d audit entries, want %v", len(logs), actions)
+		}
+		for i, log := range logs {
+			if log.Action != actions[i] || log.ResourceType != model.ResourceTypeTunnel || log.ResourceID != links[0].ID || log.Username != "test-admin" {
+				t.Fatalf("unexpected group audit entry: %+v", log)
+			}
+		}
+	}
+
+	body := fmt.Sprintf(`{"allowlist_node_ids":[%d]}`, entry)
+	mustSucceed(t, f.db.Exec(fmt.Sprintf(`CREATE TRIGGER reject_second BEFORE UPDATE OF allowlist_node_ids ON tunnels
+		WHEN OLD.id = %d BEGIN SELECT RAISE(ABORT, 'second connection rejected'); END`, links[1].ID)).Error)
+	f.request(t, "PUT", path+"/allowlist", body, 500)
+	checkGroup(nil)
+	checkAudit()
+	mustSucceed(t, f.db.Exec("DROP TRIGGER reject_second").Error)
+	f.request(t, "PUT", path+"/allowlist", body, 200)
+	checkGroup([]uint{entry})
+	checkAudit(model.ActionUpdate)
+
+	// Group deletion runs after the connection rows have been soft-deleted.
+	mustSucceed(t, f.db.Exec(`CREATE TRIGGER reject_group BEFORE DELETE ON tunnel_groups
+		BEGIN SELECT RAISE(ABORT, 'group deletion rejected'); END`).Error)
+	f.request(t, "DELETE", path, "", 500)
+	checkGroup([]uint{entry})
+	checkAudit(model.ActionUpdate)
+	mustSucceed(t, f.db.Exec("DROP TRIGGER reject_group").Error)
+	f.request(t, "DELETE", path, "", 200)
+	f.request(t, "GET", path, "", 404)
+	var remaining int64
+	mustSucceed(t, f.db.Model(&model.GostTunnel{}).Count(&remaining).Error)
+	if remaining != 0 {
+		t.Fatalf("retry left %d orphaned connections", remaining)
+	}
+	checkAudit(model.ActionUpdate, model.ActionDelete)
 }
 
 func TestTunnelHTTPTestsEveryConnectionThroughTheManagedID(t *testing.T) {

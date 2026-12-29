@@ -29,7 +29,6 @@ type RuleSyncService struct {
 	nodeRepo            *repository.NodeRepository
 	ruleRepo            *repository.RuleRepository
 	tunnelRepo          *repository.TunnelRepository
-	allowlist           *GostAllowlistService
 	panelVersion        string
 	syncing             sync.Map
 	unsavedTunnelConfig sync.Map
@@ -44,7 +43,6 @@ func NewRuleSyncService(db *gorm.DB) *RuleSyncService {
 		nodeRepo:     repository.NewNodeRepository(db),
 		ruleRepo:     repository.NewRuleRepository(db),
 		tunnelRepo:   repository.NewTunnelRepository(db),
-		allowlist:    NewGostAllowlistService(db),
 		panelVersion: buildinfo.Version,
 		stopChan:     make(chan struct{}),
 	}
@@ -91,7 +89,7 @@ func (s *RuleSyncService) syncAll() {
 		return
 	}
 
-	nodesByID := make(map[uint]*model.GostNode, len(nodes))
+	nodesByID := make(sourceNodes, len(nodes))
 	for i := range nodes {
 		nodesByID[nodes[i].ID] = &nodes[i]
 	}
@@ -102,7 +100,7 @@ func (s *RuleSyncService) syncAll() {
 }
 
 // syncNodeRules 同步单个节点的规则
-func (s *RuleSyncService) syncNodeRules(node model.GostNode, nodesByID map[uint]*model.GostNode) {
+func (s *RuleSyncService) syncNodeRules(node model.GostNode, nodesByID sourceNodes) {
 	// A slow Gost update can outlast a sync interval. Finish it before reconciling this node again.
 	if _, busy := s.syncing.LoadOrStore(node.ID, struct{}{}); busy {
 		return
@@ -117,7 +115,7 @@ func (s *RuleSyncService) syncNodeRules(node model.GostNode, nodesByID map[uint]
 	s.updateNodeHealth(node, configErr)
 }
 
-func (s *RuleSyncService) reconcileNode(client *gost.Client, node model.GostNode, nodesByID map[uint]*model.GostNode) error {
+func (s *RuleSyncService) reconcileNode(client *gost.Client, node model.GostNode, nodesByID sourceNodes) error {
 	endpointTunnelRuntime.RLock()
 	defer endpointTunnelRuntime.RUnlock()
 
@@ -155,7 +153,7 @@ func (s *RuleSyncService) reconcileNode(client *gost.Client, node model.GostNode
 		return nil
 	}
 	s.recordRelayTraffic(node.ID, tunnels, gostCfg.Services)
-	changed, err := s.allowlist.syncRelays(client, gostCfg, node.ID, tunnels, nodesByID)
+	changed, err := nodesByID.syncRelays(client, gostCfg, node.ID, tunnels)
 	if err != nil {
 		logger.Errorf("[Sync] 下发隧道 IP 白名单到节点 %d 失败: %v", node.ID, err)
 	}
@@ -189,7 +187,7 @@ func (s *RuleSyncService) getNodeConfig(client *gost.Client, node model.GostNode
 	return current, nil
 }
 
-func (s *RuleSyncService) syncTunnels(client *gost.Client, nodeID uint, tunnels []model.GostTunnel, chains []gost.ChainConfig, nodesByID map[uint]*model.GostNode) {
+func (s *RuleSyncService) syncTunnels(client *gost.Client, nodeID uint, tunnels []model.GostTunnel, chains []gost.ChainConfig, nodesByID sourceNodes) {
 	chainsByName := make(map[string]gost.ChainConfig, len(chains))
 	for _, chain := range chains {
 		chainsByName[chain.Name] = chain
@@ -325,7 +323,7 @@ func (s *RuleSyncService) recordRelayTraffic(nodeID uint, tunnels []model.GostTu
 		if tunnel.ExitNodeID != nodeID {
 			continue
 		}
-		name := relayServiceName(tunnel.ID)
+		name := model.RelayServiceName(tunnel.ID)
 		if tunnel.ExitRule != nil && tunnel.ExitRule.Role == model.EndpointRoleExit {
 			// Stopped links can retain an old runtime ID. Use the listener owned by the exit endpoint.
 			if tunnel.ExitRule.ServiceID == "" || tunnel.ServiceID != tunnel.ExitRule.ServiceID {
@@ -385,7 +383,7 @@ func (s *RuleSyncService) exitRelayCheckpoint(tunnel model.GostTunnel, serviceNa
 	}
 	// A running listener can predate exit-level accounting. Its name identifies the old checkpoint owner.
 	id, err := strconv.ParseUint(strings.TrimPrefix(serviceName, "relay-tunnel-"), 10, 64)
-	if err != nil || relayServiceName(uint(id)) != serviceName {
+	if err != nil || model.RelayServiceName(uint(id)) != serviceName {
 		return model.RelayTraffic{}, fmt.Errorf("无效的 Relay 服务名 %q", serviceName)
 	}
 	if uint(id) == tunnel.ID {

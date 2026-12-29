@@ -152,7 +152,7 @@ func startSharedGostFixture(t *testing.T, binary, address string, relayAddresses
 	var relays []*gost.ServiceConfig
 	for i, endpoint := range relayAddresses {
 		id := uint(i + 1)
-		name := relayServiceName(id)
+		name := model.RelayServiceName(id)
 		credentials := &gost.AuthConfig{Username: name, Password: "fixture"}
 		chains = append(chains, newTunnelChain(tunnelChainName(id), endpoint, "tcp", nil, credentials))
 		relays = append(relays, &gost.ServiceConfig{Name: name, Addr: endpoint, Listener: gost.RelayListener("tcp", nil),

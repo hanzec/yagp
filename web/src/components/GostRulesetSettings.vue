@@ -58,6 +58,7 @@ import { nextTick, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getGostRuleset, updateGostRuleset } from '@/api/system'
 import { getRoutingNodes } from '@/api/node'
+import { formatDateTime } from '@/utils/date-time'
 
 const nodes = ref([])
 const nodeIds = ref([])
@@ -75,7 +76,7 @@ function showConfig(data) {
   url.value = data.url || ''
   matchers.value = data.matchers || []
   const timestamp = Date.parse(data.updated_at)
-  updatedAt.value = timestamp > 0 ? new Date(timestamp).toLocaleString('zh-CN', { hour12: false }) : ''
+  updatedAt.value = timestamp > 0 ? formatDateTime(timestamp) : ''
 }
 
 async function load() {

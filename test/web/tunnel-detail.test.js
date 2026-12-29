@@ -35,6 +35,10 @@ const empty = {
   points: metrics.points.map(point => ({ timestamp: point.timestamp, attempts: 0 }))
 }
 
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
@@ -58,6 +62,29 @@ async function mountDetail(id = 7) {
 }
 
 describe('Tunnel detail monitoring', () => {
+  it('polls visible details and metrics every minute and stops after a 404', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const wrapper = await mountDetail()
+    const advance = async (milliseconds, requests) => {
+      await vi.advanceTimersByTimeAsync(milliseconds)
+      expect(getTunnel).toHaveBeenCalledTimes(requests)
+      expect(getTunnelMetrics).toHaveBeenCalledTimes(requests)
+    }
+
+    await advance(59_999, 1)
+    await advance(1, 2)
+    hidden.mockReturnValue(true)
+    await advance(120_000, 2)
+
+    hidden.mockReturnValue(false)
+    getTunnel.mockRejectedValueOnce({ response: { status: 404 } })
+    await advance(60_000, 3)
+    expect(wrapper.get('[role="alert"]').text()).toContain('该隧道不存在')
+    expect(wrapper.find('.tunnel-overview').exists()).toBe(false)
+    await advance(120_000, 3)
+  })
+
   it('shows topology, nullable readings and the result of the latest attempt separately', async () => {
     const wrapper = await mountDetail()
     expect(getTunnelMetrics).toHaveBeenCalledWith('7', '24h', expect.any(AbortSignal))
@@ -160,8 +187,8 @@ describe('Managed tunnel details', () => {
       ...tunnel, connections: [path(70, 1, 3), path(71, 3, 2), path(72, 2, 1), path(73, 1, 3)]
     } })
     const wrapper = await mountDetail()
-    const diagram = wrapper.get('[data-testid="tunnel-topology"]')
-    expect(diagram.findAll('[data-node-id]')).toHaveLength(3)
+    const diagram = wrapper.get('.network-topology')
+    expect(diagram.findAll('.network-node')).toHaveLength(3)
     expect(diagram.findAll('.network-connections li').map(item => item.text())).toEqual(['A → C', 'C → B', 'B → A'])
     expect(diagram.findAll('.network-edge[tabindex], .network-edge[role="button"]')).toHaveLength(0)
     expect(wrapper.get('.tunnel-overview .ops-mono').text()).toBe('#7')

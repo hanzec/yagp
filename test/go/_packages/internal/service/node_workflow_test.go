@@ -41,6 +41,15 @@ func TestNodeEnrollmentAndDeletion(t *testing.T) {
 	_, err = s.IssueRegistrationToken(ctx, 99, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrNodeNotFound)
 
+	_, err = s.Update(other.ID, &dto.UpdateNodeReq{Name: "renamed"}, testAdmin, testIP, testAgent)
+	requireServiceError(t, err, nil)
+	audits, total, err := s.logService.List(&dto.LogListReq{Action: model.ActionUpdate, ResourceType: model.ResourceTypeNode})
+	requireServiceError(t, err, nil)
+	if total != 1 || len(audits) != 1 || audits[0].ResourceID != other.ID || audits[0].Details != "更新节点: renamed" ||
+		audits[0].Username != testAdmin || audits[0].IPAddress != testIP || audits[0].UserAgent != testAgent {
+		t.Fatalf("expected only the successful rename in the update log, got %+v", audits)
+	}
+
 	token, err := s.IssueRegistrationToken(ctx, node.ID, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	if !strings.HasPrefix(token.Token, fmt.Sprintf("%d.", node.ID)) || !strings.HasSuffix(token.Token, "."+fingerprint) || time.Until(token.ExpiresAt) < 14*time.Minute {
@@ -70,19 +79,24 @@ func TestNodeEnrollmentAndDeletion(t *testing.T) {
 	requireServiceError(t, err, nil)
 	_, err = s.CreateGostClient(99)
 	requireServiceError(t, err, bizerrors.ErrNodeNotFound)
-	s.RecordOperation(node.ID, "test node audit event", testAdmin, testIP, testAgent)
 
 	rule := model.GostRule{Name: "forward", NodeID: &node.ID, ListenPort: 8080}
 	tunnel := model.GostTunnel{Name: "relay", EntryNodeID: node.ID, ExitNodeID: other.ID}
 	saveServiceFixtures(t, db, &rule, &tunnel)
+	queries := &queryCounter{Interface: db.Logger}
+	s = NewNodeService(db.Session(&gorm.Session{Logger: queries}), fingerprint)
 	requireServiceError(t, s.Delete(node.ID, testAdmin, testIP, testAgent), bizerrors.ErrNodeHasRules)
+	if queries.count != 1 {
+		t.Fatalf("node deletion check issued %d queries, want one", queries.count)
+	}
+	requireServiceError(t, s.Delete(other.ID, testAdmin, testIP, testAgent), bizerrors.ErrNodeHasTunnels)
 	requireServiceError(t, db.Delete(&rule).Error, nil)
 	requireServiceError(t, s.Delete(node.ID, testAdmin, testIP, testAgent), bizerrors.ErrNodeHasTunnels)
 	requireServiceError(t, db.Delete(&tunnel).Error, nil)
 	requireServiceError(t, s.Delete(node.ID, testAdmin, testIP, testAgent), nil)
 	requireServiceError(t, s.Delete(node.ID, testAdmin, testIP, testAgent), bizerrors.ErrNodeNotFound)
 	_, err = s.GetConfig(node.ID)
-	requireServiceError(t, err, gorm.ErrRecordNotFound)
+	requireServiceError(t, err, bizerrors.ErrNodeNotFound)
 }
 
 func TestUnreachableNodeStopsItsRulesAndRelatedTunnels(t *testing.T) {

@@ -44,7 +44,7 @@ func TestEnsureClashChainKeepsFixedRouteAndMarksRelay(t *testing.T) {
 	}
 }
 
-func TestEnsureMarkedClashChainRefreshesAnExistingRoute(t *testing.T) {
+func TestEnsureMarkedTransparentChainRefreshesAnExistingRoute(t *testing.T) {
 	client, calls := controlFixture(t)
 	const path = "/config/chains/transparent"
 	const source = `{"name":"fixed","hops":[{"name":"hop-0","nodes":[{"name":"exit-relay","addr":"192.0.2.10:443"}]}]}`
@@ -64,7 +64,7 @@ func TestEnsureMarkedClashChainRefreshesAnExistingRoute(t *testing.T) {
 			update := gostCommand(http.MethodPut, path, updated, http.StatusOK, `{}`)
 			update.err = tc.rpcErr
 			calls <- update
-			err := client.EnsureMarkedClashChain("fixed", "transparent", 100)
+			err := client.EnsureMarkedTransparentChain("fixed", "transparent", 100, TransparentBypassName)
 			if tc.wantError == "" && err != nil || tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("ensure marked chain = %v, want %q", err, tc.wantError)
 			}
@@ -72,18 +72,17 @@ func TestEnsureMarkedClashChainRefreshesAnExistingRoute(t *testing.T) {
 	}
 }
 
-func TestBuildClashRedirectServiceUsesSelectedMark(t *testing.T) {
+func TestBuildMarkedTransparentRedirectServiceUsesSelectedMark(t *testing.T) {
 	for _, tc := range []struct {
-		service *ServiceConfig
-		name    string
-		mark    int
+		name string
+		mark uint32
 	}{
-		{BuildClashRedirectService("rule-7"), "rule-7", ClashRedirectMark},
-		{BuildMarkedClashRedirectService("rule-7-docker", 100), "rule-7-docker", 100},
+		{"rule-7", ClashRedirectMark},
+		{"rule-7-docker", 100},
 	} {
-		service := tc.service
+		service := BuildMarkedTransparentRedirectService(tc.name, tc.mark, true)
 		if service.Name != tc.name || service.Handler.Type != "red" || service.Listener.Type != "red" ||
-			service.SockOpts.Mark != tc.mark || service.Handler.Metadata["sniffing"] != true {
+			service.SockOpts.Mark != int(tc.mark) || service.Handler.Metadata["sniffing"] != true {
 			t.Fatalf("unexpected RED service for mark %d: %+v", tc.mark, service)
 		}
 	}

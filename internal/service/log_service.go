@@ -25,25 +25,17 @@ func NewLogService(db *gorm.DB) *LogService {
 
 // List 获取日志列表
 func (s *LogService) List(req *dto.LogListReq) ([]model.OperationLog, int64, error) {
-	// 设置默认值
 	req.SetDefaults()
-
-	opt := &repository.QueryOption{
-		Pagination: &repository.Pagination{
-			Page:     req.Page,
-			PageSize: req.PageSize,
-		},
-		Conditions: make(map[string]any),
-	}
+	opt := repository.NewPageQuery(req.Page, req.PageSize)
 
 	if req.Action != "" {
-		opt.Conditions["action = ?"] = req.Action
+		opt.Where("action = ?", req.Action)
 	}
 	if req.ResourceType != "" {
-		opt.Conditions["resource_type = ?"] = req.ResourceType
+		opt.Where("resource_type = ?", req.ResourceType)
 	}
 	if req.Username != "" {
-		opt.Conditions["username LIKE ?"] = "%" + req.Username + "%"
+		opt.Where("username LIKE ?", "%"+req.Username+"%")
 	}
 
 	return s.logRepo.List(opt)

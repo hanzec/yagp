@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"strconv"
-
 	"yagp/internal/dto"
 	"yagp/internal/errors"
 	"yagp/internal/service"
@@ -24,64 +22,33 @@ func NewTunnelHandler(tunnelService *service.TunnelService) *TunnelHandler {
 
 // Create 创建隧道
 func (h *TunnelHandler) Create(c *gin.Context) {
-	var req dto.CreateTunnelReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if tunnel, ok := saveResource(c, h.tunnelService.CreateGroup); ok {
+		response.Success(c, tunnel)
 	}
-
-	ctx := GetRequestContext(c)
-
-	tunnel, err := h.tunnelService.CreateGroup(&req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, tunnel)
 }
 
 // Update 更新隧道
 func (h *TunnelHandler) Update(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的隧道 ID")
-		return
+	if tunnel, ok := updateResource(c, "隧道", h.tunnelService.UpdateGroup); ok {
+		response.Success(c, tunnel)
 	}
-
-	var req dto.UpdateTunnelReq
-	if err = c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	tunnel, err := h.tunnelService.UpdateGroup(uint(id), &req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, tunnel)
 }
 
 // UpdateAllowlist 保存隧道出口 Relay 的来源 IP 白名单。
 func (h *TunnelHandler) UpdateAllowlist(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的隧道 ID")
+	id, ok := resourceID(c, "隧道", 1)
+	if !ok {
 		return
 	}
 
 	var req dto.UpdateTunnelAllowlistReq
-	if err = c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "请提供白名单节点 ID 列表")
 		return
 	}
 
 	ctx := GetRequestContext(c)
-	tunnel, err := h.tunnelService.UpdateGroupAllowlist(c.Request.Context(), uint(id), req.AllowlistNodeIDs, ctx.Username, ctx.ClientIP, ctx.UserAgent)
+	tunnel, err := h.tunnelService.UpdateGroupAllowlist(c.Request.Context(), id, req.AllowlistNodeIDs, ctx.Username, ctx.ClientIP, ctx.UserAgent)
 	if err != nil {
 		response.HandleError(c, err)
 		return
@@ -91,46 +58,22 @@ func (h *TunnelHandler) UpdateAllowlist(c *gin.Context) {
 
 // Delete 删除隧道
 func (h *TunnelHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的隧道 ID")
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	if err = h.tunnelService.DeleteGroup(uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent); err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessWithMessage(c, "删除成功", nil)
+	runResourceAction(c, "隧道", "删除成功", h.tunnelService.DeleteGroup)
 }
 
 // GetByID 获取隧道详情
 func (h *TunnelHandler) GetByID(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的隧道 ID")
-		return
+	if tunnel, ok := loadResource(c, "隧道", h.tunnelService.GetGroup); ok {
+		response.Success(c, tunnel)
 	}
-
-	tunnel, err := h.tunnelService.GetGroup(uint(id))
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, tunnel)
 }
 
 func (h *TunnelHandler) Metrics(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的隧道 ID")
+	id, ok := resourceID(c, "隧道", 1)
+	if !ok {
 		return
 	}
-	metrics, err := h.tunnelService.Metrics(c.Request.Context(), uint(id), c.Query("range"))
+	metrics, err := h.tunnelService.Metrics(c.Request.Context(), id, c.Query("range"))
 	if err != nil {
 		response.HandleError(c, err)
 		return
@@ -141,63 +84,27 @@ func (h *TunnelHandler) Metrics(c *gin.Context) {
 // List 获取隧道列表
 func (h *TunnelHandler) List(c *gin.Context) {
 	var req dto.TunnelListReq
-	if err := c.ShouldBindQuery(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if rows, total, ok := loadPage(c, &req, h.tunnelService.ListGroups); ok {
+		response.SuccessPage(c, rows, total, req.Page, req.PageSize)
 	}
-
-	tunnels, total, err := h.tunnelService.ListGroups(&req)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessPage(c, tunnels, total, req.Page, req.PageSize)
 }
 
 // Start 启动隧道
 func (h *TunnelHandler) Start(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的隧道 ID")
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	if err = h.tunnelService.StartGroup(uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent); err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessWithMessage(c, "启动成功", nil)
+	runResourceAction(c, "隧道", "启动成功", h.tunnelService.StartGroup)
 }
 
 // Stop 停止隧道
 func (h *TunnelHandler) Stop(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil {
-		response.BadRequest(c, "无效的隧道 ID")
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	if err = h.tunnelService.StopGroup(uint(id), ctx.Username, ctx.ClientIP, ctx.UserAgent); err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessWithMessage(c, "停止成功", nil)
+	runResourceAction(c, "隧道", "停止成功", h.tunnelService.StopGroup)
 }
 
 func (h *TunnelHandler) Test(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的隧道 ID")
+	id, ok := resourceID(c, "隧道", 1)
+	if !ok {
 		return
 	}
-	result, err := h.tunnelService.Test(c.Request.Context(), uint(id))
+	result, err := h.tunnelService.Test(c.Request.Context(), id)
 	if err != nil {
 		if businessErr, ok := err.(*errors.BizError); ok && result != nil {
 			c.JSON(businessErr.HTTPCode, response.Response{Code: businessErr.Code, Message: businessErr.Message, Data: result})

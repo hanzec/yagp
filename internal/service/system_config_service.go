@@ -19,6 +19,7 @@ import (
 	"yagp/internal/config"
 	"yagp/internal/dto"
 	"yagp/internal/errors"
+	"yagp/internal/model"
 	"yagp/internal/repository"
 	"yagp/pkg/upgrade"
 )
@@ -33,7 +34,10 @@ func NewSystemConfigService(repo *repository.SystemConfigRepository) *SystemConf
 	return &SystemConfigService{repo: repo}
 }
 
-// GetConfig 获取配置DTO
+func panelSettings(cfg *model.SystemConfig) dto.PanelSettings {
+	return dto.PanelSettings{SiteTitle: cfg.SiteTitle, LogoURL: cfg.LogoURL, Copyright: cfg.Copyright}
+}
+
 func (s *SystemConfigService) GetConfig() (*dto.SystemConfigResp, error) {
 	config, err := s.repo.Get()
 	if err != nil {
@@ -41,7 +45,7 @@ func (s *SystemConfigService) GetConfig() (*dto.SystemConfigResp, error) {
 	}
 
 	return &dto.SystemConfigResp{
-		Email: dto.EmailConfigResp{
+		Email: dto.EmailConfig{
 			Host:      config.SMTPHost,
 			Port:      config.SMTPPort,
 			Username:  config.SMTPUsername,
@@ -52,34 +56,28 @@ func (s *SystemConfigService) GetConfig() (*dto.SystemConfigResp, error) {
 			ServerURL: config.BarkServerURL,
 			DeviceKey: config.BarkDeviceKey,
 		},
-		Config: dto.PanelSettingResp{
-			SiteTitle: config.SiteTitle,
-			LogoURL:   config.LogoURL,
-			Copyright: config.Copyright,
-		},
-		Log: dto.LogConfigResp{
+		Config: panelSettings(config),
+		Log: dto.LogConfig{
 			RetentionDays: config.LogRetentionDays,
 			Level:         config.LogLevel,
 		},
-		Backup: dto.BackupConfigResp{
+		Backup: dto.BackupConfigResp{BackupConfig: dto.BackupConfig{
 			AutoBackup:     config.AutoBackup,
 			RetentionCount: config.BackupRetentionCount,
-		},
+		}},
 	}, nil
 }
 
 // GetPublicConfig 获取公开配置
 func (s *SystemConfigService) GetPublicConfig() (*dto.PublicSystemConfigResp, error) {
-	site, err := s.repo.Get()
+	site, err := s.repo.Get("site_title", "logo_url", "copyright")
 	if err != nil {
 		return nil, err
 	}
 
 	public := &dto.PublicSystemConfigResp{
-		SiteTitle: site.SiteTitle,
-		LogoURL:   site.LogoURL,
-		Copyright: site.Copyright,
-		Version:   buildinfo.Version,
+		PanelSettings: panelSettings(site),
+		Version:       buildinfo.Version,
 	}
 	if cfg := config.Get(); cfg.Report.Listen != "" {
 		public.Host = cfg.Host
@@ -105,23 +103,19 @@ func (s *SystemConfigService) UpdateConfig(req *dto.UpdateSystemConfigReq) error
 		return err
 	}
 
-	// 映射 Email
 	config.SMTPHost = req.Email.Host
 	config.SMTPPort = req.Email.Port
 	config.SMTPUsername = req.Email.Username
 	config.SMTPPassword = req.Email.Password
 	config.SMTPFrom = req.Email.FromEmail
 
-	// 映射 Config
 	config.SiteTitle = req.Config.SiteTitle
 	config.LogoURL = req.Config.LogoURL
 	config.Copyright = req.Config.Copyright
 
-	// 映射 Log
 	config.LogRetentionDays = req.Log.RetentionDays
 	config.LogLevel = req.Log.Level
 
-	// 映射 Backup
 	config.AutoBackup = req.Backup.AutoBackup
 	config.BackupRetentionCount = req.Backup.RetentionCount
 
@@ -221,7 +215,7 @@ func normalizeBarkConfig(config *dto.BarkConfig, allowEmpty bool) (*url.URL, err
 }
 
 // SendTestEmail 发送测试邮件
-func (s *SystemConfigService) SendTestEmail(ctx context.Context, req *dto.EmailConfigReq) error {
+func (s *SystemConfigService) SendTestEmail(ctx context.Context, req *dto.EmailConfig, toEmail string) error {
 	// 验证必要参数
 	if req.Host == "" || req.Port == 0 || req.FromEmail == "" {
 		return errors.ErrSMTPConfigIncomplete
@@ -252,9 +246,8 @@ func (s *SystemConfigService) SendTestEmail(ctx context.Context, req *dto.EmailC
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()) })
 	defer stop()
 
-	toEmail := req.FromEmail
-	if req.ToEmail != "" {
-		toEmail = req.ToEmail
+	if toEmail == "" {
+		toEmail = req.FromEmail
 	}
 
 	msg := []byte(fmt.Sprintf("To: %s\r\n"+
@@ -270,7 +263,7 @@ func smtpTLSConfig(host string) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}
 }
 
-func sendSMTPTestMessage(conn net.Conn, req *dto.EmailConfigReq, recipient string, msg []byte) error {
+func sendSMTPTestMessage(conn net.Conn, req *dto.EmailConfig, recipient string, msg []byte) error {
 	client, err := smtp.NewClient(conn, req.Host)
 	if err != nil {
 		return errors.ErrSMTPClientFailed

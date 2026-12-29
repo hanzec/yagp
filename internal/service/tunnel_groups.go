@@ -73,23 +73,20 @@ func (s *TunnelService) GetGroup(id uint) (*TunnelGroupView, error) {
 
 func (s *TunnelService) ListGroups(req *dto.TunnelListReq) ([]*TunnelGroupView, int64, error) {
 	req.SetDefaults()
-	conditions := make(map[string]any)
+	opt := repository.NewPageQuery(req.Page, req.PageSize)
 	if req.NodeID > 0 {
 		connections := s.tunnelRepo.DB.Model(&model.GostTunnel{}).Select("group_id").
 			Where("entry_node_id = ? OR exit_node_id = ?", req.NodeID, req.NodeID)
-		conditions["tunnel_groups.id IN (?)"] = connections
+		opt.Where("tunnel_groups.id IN (?)", connections)
 	}
 	if req.Status != "" {
-		conditions["state.status = ?"] = req.Status
+		opt.Where("state.status = ?", req.Status)
 	}
 	if keyword := strings.TrimSpace(req.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
-		conditions["tunnel_groups.name LIKE ? OR tunnel_groups.remark LIKE ?"] = []any{like, like}
+		opt.Where("tunnel_groups.name LIKE ? OR tunnel_groups.remark LIKE ?", like, like)
 	}
-	groups, total, err := s.tunnelRepo.ListGroups(&repository.QueryOption{
-		Conditions: conditions,
-		Pagination: &repository.Pagination{Page: req.Page, PageSize: req.PageSize},
-	})
+	groups, total, err := s.tunnelRepo.ListGroups(opt)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -103,21 +100,13 @@ func (s *TunnelService) ListGroups(req *dto.TunnelListReq) ([]*TunnelGroupView, 
 func (s *TunnelService) CreateGroup(req *dto.CreateTunnelReq, user, ip, agent string) (*TunnelGroupView, error) {
 	endpointTunnelRuntime.Lock()
 	defer endpointTunnelRuntime.Unlock()
-	group, _, err := s.createGroupConnection(req, user, ip, agent)
+	connection, err := s.prepareNewConnection(req)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetGroup(group.ID)
-}
-
-func (s *TunnelService) createGroupConnection(req *dto.CreateTunnelReq, user, ip, agent string) (*model.TunnelGroup, *model.GostTunnel, error) {
-	connection, err := s.prepareNewConnection(req)
-	if err != nil {
-		return nil, nil, err
-	}
 	matches, err := s.tunnelRepo.MatchingGroups(connection.EntryNodeID, connection.ExitNodeID, 0)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	newGroup := len(matches) == 0
 	start := !newGroup || connection.EntryRuleID != nil
@@ -126,28 +115,24 @@ func (s *TunnelService) createGroupConnection(req *dto.CreateTunnelReq, user, ip
 	}
 	if start {
 		if err := endpointNodesOnline(connection); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	group, err := s.tunnelRepo.AddGroupConnection(connection, matches)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if start {
 		if err := s.startConnection(connection); err != nil {
 			// A merged tunnel keeps its connecting path for retry. Also retain pending remote cleanup.
 			if len(matches) > 1 || connection.Status == model.TunnelStatusError ||
 				(connection.EntryRuleID == nil && (connection.ServiceID != "" || connection.ChainID != "")) {
-				return nil, nil, err
+				return nil, err
 			}
 			if newGroup {
-				return nil, nil, combineTunnelErrors(err, s.tunnelRepo.DeleteGroup(group))
+				return nil, combineTunnelErrors(err, s.tunnelRepo.DeleteGroup(group))
 			}
-			return nil, nil, combineTunnelErrors(err, s.tunnelRepo.Delete(connection.ID))
-		}
-		connection, err = s.tunnelRepo.FindByID(connection.ID)
-		if err != nil {
-			return nil, nil, err
+			return nil, combineTunnelErrors(err, s.tunnelRepo.Delete(connection.ID))
 		}
 	}
 	if newGroup {
@@ -155,7 +140,7 @@ func (s *TunnelService) createGroupConnection(req *dto.CreateTunnelReq, user, ip
 	} else {
 		s.recordGroupAction(group, model.ActionUpdate, "添加隧道连接", user, ip, agent)
 	}
-	return group, connection, nil
+	return s.GetGroup(group.ID)
 }
 
 func combineTunnelErrors(actionErr, cleanupErr error) error {
@@ -173,39 +158,37 @@ func (s *TunnelService) UpdateGroup(id uint, req *dto.UpdateTunnelReq, user, ip,
 		return nil, err
 	}
 	var connection *model.GostTunnel
+	var matches []model.TunnelGroup
 	if changesConnection(req) {
 		if len(group.Connections) != 1 {
 			return nil, errors.ErrTunnelMultipleConnections
 		}
-		current := &group.Connections[0]
-		if current.EntryRuleID == nil && req.EntryRuleID == 0 && (req.Protocol == "" || req.RelayPort == 0) {
+		// Keep the original exit available until the configuration and any old counters are saved together.
+		updated := group.Connections[0]
+		connection = &updated
+		if connection.EntryRuleID == nil && req.EntryRuleID == 0 && (req.Protocol == "" || req.RelayPort == 0) {
 			return nil, errors.ErrTunnelRelayConfigRequired
 		}
-		connection, err = s.prepareConnectionUpdate(current.ID, req)
-		if err != nil {
+		if err := s.prepareConnectionUpdate(connection, req); err != nil {
 			return nil, err
 		}
 		if group.EntryNodeID != connection.EntryNodeID || group.ExitNodeID != connection.ExitNodeID {
-			matches, err := s.tunnelRepo.MatchingGroups(connection.EntryNodeID, connection.ExitNodeID, group.ID)
+			matches, err = s.tunnelRepo.MatchingGroups(connection.EntryNodeID, connection.ExitNodeID, group.ID)
 			if err != nil {
 				return nil, err
-			}
-			if len(matches) != 0 {
-				if err := s.tunnelRepo.MergeGroup(group, connection, req.AllowlistNodeIDs != nil, matches); err != nil {
-					return nil, err
-				}
-				target := &matches[0]
-				s.recordGroupAction(target, model.ActionUpdate, "合并隧道", user, ip, agent)
-				return s.GetGroup(target.ID)
 			}
 			group.EntryNodeID, group.ExitNodeID = connection.EntryNodeID, connection.ExitNodeID
 		}
 	}
 	group.Name, group.Remark = req.Name, req.Remark
-	if err := s.tunnelRepo.SaveGroup(group, connection, req.AllowlistNodeIDs != nil); err != nil {
+	if err := s.tunnelRepo.SaveGroup(group, connection, req.AllowlistNodeIDs != nil, matches); err != nil {
 		return nil, err
 	}
-	s.recordGroupAction(group, model.ActionUpdate, "更新隧道", user, ip, agent)
+	label := "更新隧道"
+	if len(matches) != 0 {
+		group, label = &matches[0], "合并隧道"
+	}
+	s.recordGroupAction(group, model.ActionUpdate, label, user, ip, agent)
 	return s.GetGroup(group.ID)
 }
 
@@ -250,14 +233,12 @@ func (s *TunnelService) DeleteGroup(id uint, user, ip, agent string) error {
 	if err != nil {
 		return err
 	}
-	for _, connection := range group.Connections {
-		hasRules, err := s.tunnelRepo.HasRules(connection.ID)
-		if err != nil {
-			return err
-		}
-		if hasRules {
-			return errors.ErrTunnelHasRules
-		}
+	hasRules, err := s.tunnelRepo.GroupHasRules(group.ID)
+	if err != nil {
+		return err
+	}
+	if hasRules {
+		return errors.ErrTunnelHasRules
 	}
 	if err := s.changeConnections(group, s.stopConnection); err != nil {
 		return err
@@ -292,13 +273,17 @@ func (s *TunnelService) changeGroup(id uint, change func(*model.GostTunnel) erro
 }
 
 func (s *TunnelService) changeConnections(group *model.TunnelGroup, change func(*model.GostTunnel) error) error {
-	for _, connection := range group.Connections {
-		// Starting or stopping a peer may change the canonical runtime of a shared listener.
-		fresh, err := s.tunnelRepo.FindByID(connection.ID)
-		if err != nil {
-			return err
+	for i := range group.Connections {
+		connection := &group.Connections[i]
+		// Earlier changes may have replaced the shared listener for a later connection.
+		if i > 0 {
+			fresh, err := s.tunnelRepo.FindByID(connection.ID)
+			if err != nil {
+				return err
+			}
+			connection = fresh
 		}
-		if err := change(fresh); err != nil {
+		if err := change(connection); err != nil {
 			return err
 		}
 	}
