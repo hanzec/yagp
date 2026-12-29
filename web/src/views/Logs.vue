@@ -76,7 +76,7 @@
           <tbody role="rowgroup">
             <tr v-for="row in logList" :key="row.id" role="row">
               <th class="audit-when" scope="row" role="rowheader">
-                <time class="ops-mono" :datetime="row.created_at">{{ formatDate(row.created_at) }}</time>
+                <time class="ops-mono" :datetime="row.created_at">{{ formatDateTime(row.created_at) }}</time>
                 <span class="audit-secondary ops-mono">#{{ row.id }}</span>
               </th>
               <td role="cell" data-label="执行者 / 来源">
@@ -118,7 +118,7 @@
         <dl class="audit-record">
           <div>
             <dt>操作时间</dt>
-            <dd class="ops-mono">{{ formatDate(selectedRecord.created_at) }}</dd>
+            <dd class="ops-mono">{{ formatDateTime(selectedRecord.created_at) }}</dd>
           </div>
           <div>
             <dt>执行者</dt>
@@ -161,8 +161,9 @@
 <script setup>
 import StatusBadge from '@/components/StatusBadge.vue'
 import { auditActions } from '@/utils/status'
+import { formatDateTime } from '@/utils/date-time'
 import PanelDialog from '@/components/PanelDialog.vue'
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { usePagedInventory } from '@/utils/inventory-list'
 import { Collection, Delete, Document, Refresh, Search, User } from '@element-plus/icons-vue'
 import InventoryPagination from '@/components/InventoryPagination.vue'
@@ -175,9 +176,10 @@ const {
   page, pageSize, filters, hasFilters, applyFilters, clearFilters
 } = usePagedInventory(getLogList, { username: '', action: '', resource_type: '' })
 
+onMounted(fetchData)
+
 const resourceLabels = { node: '节点', rule: '端点', tunnel: '隧道' }
 const resourceLabel = type => resourceLabels[type] || type || '—'
-const formatDate = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'
 const summary = computed(() => {
   const unavailable = (loading.value || listError.value) && !logList.value.length
   const actors = new Set(logList.value.map(log => log.username).filter(Boolean))

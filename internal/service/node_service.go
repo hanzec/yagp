@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	stderrors "errors"
@@ -235,18 +236,17 @@ func (s *NodeService) List(req *dto.NodeListReq) ([]model.GostNode, int64, error
 
 	switch req.Status {
 	case model.NodeHealthUpgradeRequired, string(model.NodeStatusOnline):
-		opt.Conditions["status = ? AND daemon_upgrade_required = ?"] = []any{
-			model.NodeStatusOnline, req.Status == model.NodeHealthUpgradeRequired,
-		}
+		opt.Where("status = ? AND daemon_upgrade_required = ?", model.NodeStatusOnline, req.Status == model.NodeHealthUpgradeRequired)
 	case "":
 	default:
-		opt.Conditions["status = ?"] = req.Status
+		opt.Where("status = ?", req.Status)
 	}
 
 	// 关键词搜索
 	if req.Keyword != "" {
-		keyword := "%" + req.Keyword + "%"
-		opt.Conditions["name LIKE ? OR address LIKE ? OR ipv4 LIKE ? OR ipv6 LIKE ? OR addresses LIKE ? OR local_addresses LIKE ? OR address_mappings LIKE ?"] = []any{keyword, keyword, keyword, keyword, keyword, keyword, keyword}
+		opt.Where(`name LIKE @keyword OR address LIKE @keyword OR ipv4 LIKE @keyword OR ipv6 LIKE @keyword
+			OR addresses LIKE @keyword OR local_addresses LIKE @keyword OR address_mappings LIKE @keyword`,
+			sql.Named("keyword", "%"+req.Keyword+"%"))
 	}
 
 	return s.nodeRepo.List(opt, req.Tag)

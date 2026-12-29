@@ -423,16 +423,16 @@ func (s *RuleService) List(req *dto.RuleListReq) ([]model.GostRule, int64, error
 	opt := repository.NewPageQuery(req.Page, req.PageSize)
 
 	if req.TunnelID > 0 {
-		opt.Conditions["tunnel_id = ?"] = req.TunnelID
+		opt.Where("tunnel_id = ?", req.TunnelID)
 	}
 	if req.Type != "" {
-		opt.Conditions["type = ?"] = req.Type
+		opt.Where("type = ?", req.Type)
 	}
 	if req.Status != "" {
-		opt.Conditions["status = ?"] = req.Status
+		opt.Where("status = ?", req.Status)
 	}
 	if req.Keyword != "" {
-		opt.Conditions["name LIKE ?"] = "%" + req.Keyword + "%"
+		opt.Where("name LIKE ?", "%"+req.Keyword+"%")
 	}
 
 	rules, total, err := s.ruleRepo.List(opt, req.NodeID)

@@ -29,13 +29,13 @@ func (s *LogService) List(req *dto.LogListReq) ([]model.OperationLog, int64, err
 	opt := repository.NewPageQuery(req.Page, req.PageSize)
 
 	if req.Action != "" {
-		opt.Conditions["action = ?"] = req.Action
+		opt.Where("action = ?", req.Action)
 	}
 	if req.ResourceType != "" {
-		opt.Conditions["resource_type = ?"] = req.ResourceType
+		opt.Where("resource_type = ?", req.ResourceType)
 	}
 	if req.Username != "" {
-		opt.Conditions["username LIKE ?"] = "%" + req.Username + "%"
+		opt.Where("username LIKE ?", "%"+req.Username+"%")
 	}
 
 	return s.logRepo.List(opt)

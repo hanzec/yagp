@@ -16,6 +16,7 @@ import (
 	"yagp/internal/dto"
 	bizerrors "yagp/internal/errors"
 	"yagp/internal/model"
+	"yagp/internal/repository"
 	"yagp/pkg/gost"
 	"yagp/pkg/logger"
 	"yagp/pkg/nodegrpc"
@@ -242,9 +243,9 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 	}
 	stats, err := NewStatsService(db).GetDashboardStats()
 	requireServiceError(t, err, nil)
-	if stats.Nodes != (NodeStats{Total: 2, Online: 2}) ||
-		stats.Rules != (RuleStats{Total: 1, Running: 1, TunnelType: 1}) ||
-		stats.Tunnels != (TunnelStats{Total: 1, Running: 1}) || stats.Database != "sqlite" {
+	if stats.Nodes != (repository.NodeSummary{Total: 2, Online: 2}) ||
+		stats.Rules != (repository.RuleSummary{Total: 1, Running: 1, TunnelType: 1}) ||
+		stats.Tunnels != (repository.TunnelSummary{Total: 1, Running: 1}) || stats.Database != "sqlite" {
 		t.Fatalf("dashboard statistics = %+v", stats)
 	}
 	requireServiceError(t, rules.Delete(rule.ID, testAdmin, testIP, testAgent), nil)

@@ -77,14 +77,14 @@ func (s *TunnelService) ListGroups(req *dto.TunnelListReq) ([]*TunnelGroupView, 
 	if req.NodeID > 0 {
 		connections := s.tunnelRepo.DB.Model(&model.GostTunnel{}).Select("group_id").
 			Where("entry_node_id = ? OR exit_node_id = ?", req.NodeID, req.NodeID)
-		opt.Conditions["tunnel_groups.id IN (?)"] = connections
+		opt.Where("tunnel_groups.id IN (?)", connections)
 	}
 	if req.Status != "" {
-		opt.Conditions["state.status = ?"] = req.Status
+		opt.Where("state.status = ?", req.Status)
 	}
 	if keyword := strings.TrimSpace(req.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
-		opt.Conditions["tunnel_groups.name LIKE ? OR tunnel_groups.remark LIKE ?"] = []any{like, like}
+		opt.Where("tunnel_groups.name LIKE ? OR tunnel_groups.remark LIKE ?", like, like)
 	}
 	groups, total, err := s.tunnelRepo.ListGroups(opt)
 	if err != nil {

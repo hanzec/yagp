@@ -261,7 +261,7 @@
 <script setup>
 import StatusBadge from '@/components/StatusBadge.vue'
 import { forwardingStates } from '@/utils/status'
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { hasTunnelBindings, needsStop } from '@/utils/rule-state'
 import { copiedName, useInventoryPolling, usePagedInventory } from '@/utils/inventory-list'
@@ -500,6 +500,7 @@ const handleRowCommand = async (row, command) => {
   await runRuleAction(row, deleteRule, '端点已删除')
 }
 
+onMounted(fetchData)
 useInventoryPolling(fetchData)
 </script>
 

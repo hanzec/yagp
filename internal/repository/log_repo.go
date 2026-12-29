@@ -24,6 +24,6 @@ func (r *OperationLogRepository) Create(log *model.OperationLog) error {
 }
 
 // List 查询操作日志列表
-func (r *OperationLogRepository) List(opt *QueryOption) ([]model.OperationLog, int64, error) {
+func (r *OperationLogRepository) List(opt *PageQuery) ([]model.OperationLog, int64, error) {
 	return listPage[model.OperationLog](r.DB.Model(&model.OperationLog{}), opt)
 }

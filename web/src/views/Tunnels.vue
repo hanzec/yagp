@@ -154,7 +154,6 @@
         :total="total"
         label="隧道"
         separate-size
-        @size-change="page = 1"
       >
         共 {{ total }} 条隧道
       </InventoryPagination>

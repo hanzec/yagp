@@ -112,7 +112,7 @@ func TestNodeRepositoryEnrollmentAndStaleReports(t *testing.T) {
 	mustPersist(t, nodes.SetStats(ctx, current.ID, 2, 9))
 	mustPersist(t, nodes.UpdateStats(current.ID, 1, 4))
 	mustPersist(t, nodes.UpdateStatus(current.ID, model.NodeStatusOnline))
-	online, _, err := nodes.List(&QueryOption{Conditions: map[string]any{"status = ?": model.NodeStatusOnline}}, "")
+	online, _, err := nodes.List(NewPageQuery(1, 10).Where("status = ?", model.NodeStatusOnline), "")
 	mustPersist(t, err)
 	if len(online) != 1 || online[0].ID != current.ID || online[0].Address != "198.51.100.2" || online[0].IPv6 != "2001:db8::2" ||
 		online[0].InputBytes != 3 || online[0].OutputBytes != 13 || online[0].TotalBytes != 16 || !slices.Equal(online[0].ManualAddresses, manual) {
@@ -230,7 +230,7 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	}
 	byNode, err := rules.FindByEntryNodeID(entry.ID, []model.GostTunnel{tunnel, other})
 	mustPersist(t, err)
-	byTunnel, _, err := rules.List(&QueryOption{Conditions: map[string]any{"tunnel_id = ?": tunnel.ID}}, 0)
+	byTunnel, _, err := rules.List(NewPageQuery(1, 10).Where("tunnel_id = ?", tunnel.ID), 0)
 	mustPersist(t, err)
 	byExit, err := tunnels.FindByNodeID(exit.ID)
 	mustPersist(t, err)
@@ -303,7 +303,7 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	mustPersist(t, err)
 	ruleSummary, err = rules.Summary()
 	mustPersist(t, err)
-	_, entryRules, err := rules.List(nil, entry.ID)
+	_, entryRules, err := rules.List(NewPageQuery(1, 10), entry.ID)
 	mustPersist(t, err)
 	if tunnelSummary.Total != 1 || ruleSummary.Total != 2 || entryRules != 1 || ruleSummary.TunnelType != 0 {
 		t.Fatalf("counts after removal: %d tunnels, %d total rules, %d entry rules, %d tunnel rules", tunnelSummary.Total, ruleSummary.Total, entryRules, ruleSummary.TunnelType)
@@ -378,29 +378,21 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 	} {
 		mustPersist(t, logs.Create(&log))
 	}
-	page, total, err := nodes.List(&QueryOption{
-		Conditions: map[string]any{"status = ?": model.NodeStatusOnline, "port BETWEEN ? AND ?": []any{39110, 39111}},
-		Pagination: &Pagination{Page: 2, PageSize: 1},
-	}, "")
+	page, total, err := nodes.List(NewPageQuery(2, 1).
+		Where("status = ?", model.NodeStatusOnline).
+		Where("port BETWEEN ? AND ?", 39110, 39111), "")
 	mustPersist(t, err)
 	if total != 2 || len(page) != 1 || page[0].ID != old.ID {
 		t.Fatalf("filtered pagination should count matches before LIMIT: %+v, %d", page, total)
 	}
-	defaults := &Pagination{}
-	recent, logCount, err := logs.List(&QueryOption{Conditions: map[string]any{"username = ?": "alice"}, Pagination: defaults})
+	recent, logCount, err := logs.List(NewPageQuery(1, 10).Where("username = ?", "alice"))
 	mustPersist(t, err)
-	if defaults.Page != 1 || defaults.PageSize != 10 || logCount != 2 || len(recent) != 2 || recent[0].Action != model.ActionUpdate {
-		t.Fatalf("default pagination and log ordering: %+v, %d, %+v", defaults, logCount, recent)
+	if logCount != 2 || len(recent) != 2 || recent[0].Action != model.ActionUpdate {
+		t.Fatalf("filtered log ordering: %+v, %d", recent, logCount)
 	}
-	clamped := &Pagination{Page: 1, PageSize: 1000}
-	_, _, err = nodes.List(&QueryOption{Pagination: clamped}, "")
+	rulePage, ruleTotal, err := rules.List(NewPageQuery(1, 10), 0)
 	mustPersist(t, err)
-	if clamped.PageSize != 100 {
-		t.Fatalf("maximum page size was not enforced: %+v", clamped)
-	}
-	rulePage, ruleTotal, err := rules.List(nil, 0)
-	mustPersist(t, err)
-	tunnelPage, tunnelTotal, err := tunnels.ListGroups(nil)
+	tunnelPage, tunnelTotal, err := tunnels.ListGroups(NewPageQuery(1, 10))
 	mustPersist(t, err)
 	if ruleTotal != 1 || len(rulePage) != 1 || rulePage[0].Node == nil || rulePage[0].Node.ID != old.ID ||
 		tunnelTotal != 1 || len(tunnelPage) != 1 || len(tunnelPage[0].Connections) != 1 ||
@@ -418,7 +410,7 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 		t.Fatalf("node counts after removal: %+v", nodeSummary)
 	}
 
-	opt := &QueryOption{Conditions: map[string]any{"unknown_column = ?": "bad filter"}}
+	opt := NewPageQuery(1, 10).Where("unknown_column = ?", "bad filter")
 	if _, _, err := nodes.List(opt, ""); err == nil {
 		t.Fatal("node list silently ignored a query error")
 	}
@@ -435,7 +427,7 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 		t.Fatalf("absent node with relations: %v", err)
 	}
 	mustPersist(t, db.Migrator().DropTable(&model.GostNode{}))
-	if _, _, err := rules.List(nil, 0); err == nil {
+	if _, _, err := rules.List(NewPageQuery(1, 10), 0); err == nil {
 		t.Fatal("rule list silently ignored an error loading its node")
 	}
 	mustPersist(t, db.Migrator().DropTable(&model.GostRule{}))

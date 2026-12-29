@@ -2,6 +2,7 @@ package handler
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func TestHTTPListPagination(t *testing.T) {
 			check := func(query string, page, size, count int) {
 				t.Helper()
 				got := handlerData[handlerPage[struct{ ID int }]](t, f.request(t, "GET", tc.path+query, "", 200))
-				if got.Page != page || got.PageSize != size || got.Total != int64(tc.total) || len(got.List) != count {
+				if got.Page != page || got.PageSize != size || got.Total != int64(tc.total) || got.List == nil || len(got.List) != count {
 					t.Fatalf("%s%s: page=%d size=%d total=%d rows=%d", tc.path, query, got.Page, got.PageSize, got.Total, len(got.List))
 				}
 				for i, row := range got.List {
@@ -59,6 +60,10 @@ func TestHTTPListPagination(t *testing.T) {
 			check("", 1, tc.size, tc.size)
 			check("?page=0&pageSize=0", 1, tc.size, tc.size)
 			check("?page=2&pageSize=15", 2, 15, tc.total-15)
+			check("?page=3&pageSize=15", 3, 15, 0)
+			// A direct offset multiplication would wrap around to the first page.
+			huge := math.MaxInt/2 + 2
+			check(fmt.Sprintf("?page=%d&pageSize=4", huge), huge, 4, 0)
 			for _, query := range []string{"?page=invalid", "?page=-1", "?pageSize=invalid", "?pageSize=-1", "?pageSize=101"} {
 				f.request(t, "GET", tc.path+query, "", 400)
 			}

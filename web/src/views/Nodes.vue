@@ -154,8 +154,6 @@
         :total="total"
         label="节点"
         separate-size
-        @size-change="applyFilters"
-        @current-change="fetchData()"
       >
         共 {{ total }} 个节点
       </InventoryPagination>
@@ -274,7 +272,7 @@ import { ref, reactive, computed, defineAsyncComponent, nextTick, onBeforeUnmoun
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, Monitor, Plus, Search } from '@element-plus/icons-vue'
-import { useInventoryList, useInventoryFilters, useInventoryPolling } from '@/utils/inventory-list'
+import { useInventoryPolling, usePagedInventory } from '@/utils/inventory-list'
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
 import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
@@ -285,7 +283,8 @@ import NodeTrafficCalibration from '@/components/NodeTrafficCalibration.vue'
 import PanelDialog from '@/components/PanelDialog.vue'
 import { getNode, getNodeList, createNode, updateNode, issueNodeRegistrationToken, deleteNode, getNodeConfig } from '@/api/node'
 import { getPublicSystemConfig } from '@/api/system'
-import { formatNodeTrafficUsage, formatTime, nodeHealthStatus, nodeListenAddresses, nodeStates } from '@/utils/node-display'
+import { formatTime } from '@/utils/date-time'
+import { formatNodeTrafficUsage, nodeHealthStatus, nodeListenAddresses, nodeStates } from '@/utils/node-display'
 import { confirmPanelDelete } from '@/utils/panel-dialog'
 
 const NodeUpgradeDialog = defineAsyncComponent(() => import('@/components/NodeUpgradeDialog.vue'))
@@ -316,15 +315,10 @@ const detailNode = ref(null)
 const detailLoading = ref(false)
 const detailError = ref(false)
 
-const page = ref(1)
-const pageSize = ref(10)
-const { filters, applied, hasFilters, applyFilters, clearFilters } = useInventoryFilters({ keyword: '', status: '', tag: '' }, () => {
-  page.value = 1
-  fetchData()
-})
-const { items: nodeList, total, loading, loadError, fetchData } = useInventoryList(() =>
-  getNodeList({ page: page.value, pageSize: pageSize.value, ...applied })
-)
+const {
+  items: nodeList, total, loading, loadError, fetchData,
+  page, pageSize, filters, hasFilters, applyFilters, clearFilters
+} = usePagedInventory(getNodeList, { keyword: '', status: '', tag: '' })
 const nodeMetrics = computed(() => [
   { label: '筛选结果', value: total.value, detail: '全部匹配节点', icon: Monitor },
   ...Object.entries(nodeStates).map(([status, state]) => ({

@@ -81,7 +81,7 @@ func (r *TunnelRepository) whereGroupID(query *gorm.DB, id uint, acceptConnectio
 	return query.Where("tunnel_groups.id = ?", id)
 }
 
-func (r *TunnelRepository) ListGroups(opt *QueryOption) ([]model.TunnelGroup, int64, error) {
+func (r *TunnelRepository) ListGroups(opt *PageQuery) ([]model.TunnelGroup, int64, error) {
 	return listPage[model.TunnelGroup](preloadTunnelConnections(r.groupQuery()), opt)
 }
 

@@ -70,7 +70,6 @@ export function usePagedInventory(loadPage, emptyFilters) {
   const list = useInventoryList(() => loadPage({ page: page.value, pageSize: pageSize.value, ...search.applied }))
 
   watch([page, pageSize], () => list.fetchData())
-  onMounted(list.fetchData)
   return { ...list, ...search, page, pageSize }
 }
 

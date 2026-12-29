@@ -97,7 +97,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Document, InfoFilled, Monitor, Refresh, SwitchButton } from '@element-plus/icons-vue'
-import { formatTime } from '@/utils/node-display'
+import { formatDateTime, formatTime } from '@/utils/date-time'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 import { getGostLogs, getGostService, getNodeFirewallStatus, restartGostService } from '@/api/node'
 
@@ -125,8 +125,7 @@ const statusLabels = {
 const statusLabel = computed(() => statusLabels[service.value?.active_state] || service.value?.active_state || '未知')
 const statusTone = computed(() => ({ active: 'success', failed: 'danger', activating: 'warning' }[service.value?.active_state] || 'muted'))
 const priorityLabels = ['紧急', '警报', '严重', '错误', '警告', '通知', '信息', '调试']
-const dateFormatter = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium' })
-const formatTimestamp = (microseconds) => microseconds ? dateFormatter.format(Number(microseconds) / 1000) : '未知时间'
+const formatTimestamp = (microseconds) => formatDateTime(microseconds ? Number(microseconds) / 1000 : null, '未知时间')
 
 const firewallBackend = computed(() => {
   const backend = firewall.value?.backend

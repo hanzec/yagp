@@ -2,7 +2,7 @@
   <footer class="inventory-pagination" :class="{ 'separate-size': separateSize }">
     <span class="ops-muted"><slot /></span>
     <div class="inventory-page-controls">
-      <el-select v-if="separateSize" v-model="pageSize" class="inventory-page-size" :aria-label="'每页' + label + '数'" @change="$emit('size-change')">
+      <el-select v-if="separateSize" v-model="pageSize" class="inventory-page-size" :aria-label="'每页' + label + '数'" @change="page = 1">
         <el-option v-for="size in sizes" :key="size" :label="size + ' 条/页'" :value="size" />
       </el-select>
       <el-pagination
@@ -13,7 +13,6 @@
         :pager-count="5"
         :layout="separateSize ? 'prev, pager, next' : 'sizes, prev, pager, next'"
         :aria-label="label + '列表分页'"
-        @current-change="$emit('current-change')"
       />
     </div>
   </footer>
@@ -25,7 +24,6 @@ defineProps({
   total: { type: Number, required: true },
   separateSize: Boolean
 })
-defineEmits(['current-change', 'size-change'])
 const page = defineModel('page', { type: Number, required: true })
 const pageSize = defineModel('pageSize', { type: Number, required: true })
 const sizes = [10, 20, 50, 100]

@@ -132,7 +132,7 @@
         <dl class="runtime-list">
           <div><dt>面板版本</dt><dd class="ops-mono">{{ stats.version || '—' }}</dd></div>
           <div><dt>数据库</dt><dd class="ops-mono">{{ databaseLabel }}</dd></div>
-          <div><dt>状态获取时间</dt><dd class="ops-mono"><time :datetime="updatedAt.toISOString()">{{ timeFormat.format(updatedAt) }}</time></dd></div>
+          <div><dt>状态获取时间</dt><dd class="ops-mono"><time :datetime="updatedAt.toISOString()">{{ formatDateTime(updatedAt) }}</time></dd></div>
         </dl>
       </section>
     </div>
@@ -153,7 +153,7 @@
           <thead><tr><th scope="col">时间</th><th scope="col">执行者</th><th scope="col">操作</th><th scope="col">详情</th></tr></thead>
           <tbody>
             <tr v-for="row in recentLogs" :key="row.id">
-              <td class="ops-mono"><time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></td>
+              <td class="ops-mono"><time :datetime="row.created_at">{{ formatDateTime(row.created_at) }}</time></td>
               <td>{{ row.username || '—' }}</td>
               <td><StatusBadge :state="auditActions[row.action]" :fallback="row.action || '—'" /></td>
               <td class="overview-log-detail">{{ row.details || '—' }}</td>
@@ -176,6 +176,7 @@
 <script setup>
 import StatusBadge from '@/components/StatusBadge.vue'
 import { auditActions } from '@/utils/status'
+import { formatDateTime } from '@/utils/date-time'
 import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, Connection, Cpu, DataAnalysis, Document, Monitor, Switch } from '@element-plus/icons-vue'
 import { getLogList } from '@/api/log'
@@ -194,9 +195,7 @@ const previousTraffic = ref(null)
 const sampleSeconds = ref(0)
 
 const countFormat = new Intl.NumberFormat('zh-CN')
-const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
 const formatCount = (value) => value == null ? '—' : countFormat.format(value)
-const formatTime = (value) => value ? timeFormat.format(new Date(value)) : '—'
 const trafficDirections = [{ key: 'input_bytes', label: '入站' }, { key: 'output_bytes', label: '出站' }]
 const formatRate = (bytes) => bytes == null ? '—' : `${formatBytes(bytes)}/s`
 const traffic = computed(() => stats.value?.traffic)

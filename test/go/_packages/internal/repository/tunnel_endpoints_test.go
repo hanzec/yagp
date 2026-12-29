@@ -58,7 +58,7 @@ func TestTunnelRepositoryEndpointAssociations(t *testing.T) {
 	detail, err := tunnels.FindByID(linked.ID)
 	mustPersist(t, err)
 	assertAssociations(*detail)
-	list, total, err := tunnels.ListGroups(&QueryOption{Conditions: map[string]any{"tunnel_groups.id = ?": group.ID}})
+	list, total, err := tunnels.ListGroups(NewPageQuery(1, 10).Where("tunnel_groups.id = ?", group.ID))
 	mustPersist(t, err)
 	if total != 1 || len(list) != 1 || len(list[0].Connections) != 1 {
 		t.Fatalf("expected one linked tunnel, got %d of %d", len(list), total)

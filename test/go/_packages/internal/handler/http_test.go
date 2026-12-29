@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -297,9 +298,20 @@ func TestForwardingHTTPInventoryAndOfflineNodes(t *testing.T) {
 	}
 	f.request(t, "POST", rulePath+"/stop", "", 200)
 	f.request(t, "DELETE", tunnelPath, "", 400)
-	stats := handlerData[service.DashboardStats](t, f.request(t, "GET", "/dashboard/stats", "", 200))
-	if stats.Nodes.Offline != 2 || stats.Rules.TunnelType != 1 || stats.Tunnels.Total != 1 || stats.Database != "sqlite" {
-		t.Fatalf("dashboard totals: %+v", stats)
+	overview := handlerData[map[string]json.RawMessage](t, f.request(t, "GET", "/dashboard/stats", "", 200))
+	if string(overview["database"]) != `"sqlite"` {
+		t.Fatalf("dashboard database = %s", overview["database"])
+	}
+	for key, want := range map[string]map[string]int{
+		"nodes":   {"total": 2, "online": 0, "offline": 2},
+		"rules":   {"total": 1, "running": 0, "stopped": 1, "forward_type": 0, "tunnel_type": 1},
+		"tunnels": {"total": 1, "running": 0, "stopped": 1},
+	} {
+		var got map[string]int
+		mustSucceed(t, json.Unmarshal(overview[key], &got))
+		if !maps.Equal(got, want) {
+			t.Fatalf("dashboard %s = %v, want %v", key, got, want)
+		}
 	}
 	f.request(t, "DELETE", rulePath, "", 200)
 	f.request(t, "DELETE", tunnelPath, "", 200)

@@ -70,7 +70,7 @@ func (r *RuleRepository) FindByID(id uint) (*model.GostRule, error) {
 }
 
 // List 查询规则列表
-func (r *RuleRepository) List(opt *QueryOption, entryNodeID uint) ([]model.GostRule, int64, error) {
+func (r *RuleRepository) List(opt *PageQuery, entryNodeID uint) ([]model.GostRule, int64, error) {
 	db := r.DB.Model(&model.GostRule{})
 	if entryNodeID != 0 {
 		db = r.onEntryNode(entryNodeID)

@@ -1,8 +1,6 @@
 package repository
 
-import (
-	"gorm.io/gorm"
-)
+import "gorm.io/gorm"
 
 // BaseRepository 基础仓库
 type BaseRepository struct {
@@ -14,57 +12,39 @@ func NewBaseRepository(db *gorm.DB) *BaseRepository {
 	return &BaseRepository{DB: db}
 }
 
-// Pagination 分页参数
-type Pagination struct {
-	Page     int `json:"page"`
-	PageSize int `json:"pageSize"`
+// PageQuery 接收已经由列表请求校验并补齐默认值的分页参数。
+type PageQuery struct {
+	page, pageSize int
+	filters        []pageFilter
 }
 
-// GetOffset 获取偏移量
-func (p *Pagination) GetOffset() int {
-	if p.Page <= 0 {
-		p.Page = 1
-	}
-	if p.PageSize <= 0 {
-		p.PageSize = 10
-	}
-	if p.PageSize > 100 {
-		p.PageSize = 100
-	}
-	return (p.Page - 1) * p.PageSize
+type pageFilter struct {
+	query string
+	args  []any
 }
 
-// QueryOption 查询选项
-type QueryOption struct {
-	Conditions map[string]any // 条件过滤
-	Pagination *Pagination    // 分页
+func NewPageQuery(page, pageSize int) *PageQuery {
+	return &PageQuery{page: page, pageSize: pageSize}
 }
 
-func NewPageQuery(page, pageSize int) *QueryOption {
-	return &QueryOption{
-		Conditions: make(map[string]any),
-		Pagination: &Pagination{Page: page, PageSize: pageSize},
-	}
+func (q *PageQuery) Where(query string, args ...any) *PageQuery {
+	q.filters = append(q.filters, pageFilter{query, args})
+	return q
 }
 
-func listPage[T any](db *gorm.DB, opt *QueryOption) ([]T, int64, error) {
-	if opt != nil {
-		for key, value := range opt.Conditions {
-			if args, ok := value.([]any); ok {
-				db = db.Where(key, args...)
-			} else {
-				db = db.Where(key, value)
-			}
-		}
+func listPage[T any](db *gorm.DB, q *PageQuery) ([]T, int64, error) {
+	for _, filter := range q.filters {
+		db = db.Where(filter.query, filter.args...)
 	}
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	if opt != nil && opt.Pagination != nil {
-		p := opt.Pagination
-		db = db.Offset(p.GetOffset()).Limit(p.PageSize)
+	// 先比较页码，避免超大页码在计算偏移量时溢出。
+	if total == 0 || q.pageSize == 0 || int64(q.page-1) > (total-1)/int64(q.pageSize) {
+		return []T{}, total, nil
 	}
+	db = db.Offset((q.page - 1) * q.pageSize).Limit(q.pageSize)
 	// Batch inserts can give rows on different pages the same creation time.
 	var rows []T
 	if err := db.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {

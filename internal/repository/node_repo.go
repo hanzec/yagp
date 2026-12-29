@@ -204,7 +204,7 @@ func (r *NodeRepository) FindByIDWithRelations(id uint) (*model.GostNode, error)
 }
 
 // List 查询节点列表
-func (r *NodeRepository) List(opt *QueryOption, tag string) ([]model.GostNode, int64, error) {
+func (r *NodeRepository) List(opt *PageQuery, tag string) ([]model.GostNode, int64, error) {
 	db := r.DB.Model(&model.GostNode{})
 	if tag != "" {
 		if db.Dialector.Name() == "mysql" {

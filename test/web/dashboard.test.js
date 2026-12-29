@@ -90,7 +90,7 @@ describe('Dashboard overview', () => {
     expect(getDashboardStats).toHaveBeenCalledTimes(1)
     expect(getLogList).toHaveBeenCalledTimes(1)
     resolveStats({ data: resources })
-    resolveLogs({ data: { list: logs } })
+    resolveLogs({ data: { list: [...logs, { id: 3, created_at: 'invalid' }] } })
     await flushPromises()
 
     expect(page.get('[aria-label="资源概况"]').attributes('aria-busy')).toBe('false')
@@ -108,7 +108,9 @@ describe('Dashboard overview', () => {
     expect(entries[0].get('.ops-status.is-success').text()).toBe('创建')
     expect(entries[0].text()).toContain('Added a node')
     expect(entries[0].get('time').attributes('datetime')).toBe(logs[0].created_at)
+    expect(entries[0].get('time').text()).toBe(new Date(logs[0].created_at).toLocaleString('zh-CN', { hour12: false }))
     expect(entries[1].findAll('td').map((item) => item.text())).toEqual(['—', '—', 'custom', '—'])
+    expect(entries[2].get('time').text()).toBe('—')
     expect(page.find('a[href="/nodes"]').exists()).toBe(false)
     expect(page.get('a[href="/logs"]').text()).toContain('查看全部')
   })

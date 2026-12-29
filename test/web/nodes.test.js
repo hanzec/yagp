@@ -390,8 +390,7 @@ describe('node inventory', () => {
     expect(cells[3][5].text()).toBe('本期用量未统计 / 1.07 GB')
     expect(cells[4][5].text()).toBe('本期用量0.00 GB / 1.07 GB')
 
-    const [status, pageSize] = view.findAllComponents(ElSelect)
-    expect(pageSize.props('ariaLabel')).toBe('每页节点数')
+    const status = view.getComponent(ElSelect)
     status.vm.$emit('update:modelValue', 'online')
     status.vm.$emit('change', 'online')
     await flushPromises()
@@ -399,11 +398,14 @@ describe('node inventory', () => {
     await view.get('[aria-label="节点列表分页"] button.btn-next').trigger('click')
     await flushPromises()
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 2, pageSize: 10, keyword: '', status: 'online', tag: '' })
+    await view.get('#node-keyword').setValue('尚未提交')
     api.getNodeList.mockClear()
+    const pageSize = view.findAllComponents(ElSelect).find(select => select.props('ariaLabel') === '每页节点数')
     pageSize.vm.$emit('update:modelValue', 20)
     pageSize.vm.$emit('change', 20)
     await flushPromises()
     expect(api.getNodeList).toHaveBeenCalledExactlyOnceWith({ page: 1, pageSize: 20, keyword: '', status: 'online', tag: '' })
+    expect(view.get('#node-keyword').element.value).toBe('尚未提交')
   })
 
   it('shows connected nodes that need an upgrade in yellow and updates the detail after the upgrade', async () => {
