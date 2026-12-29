@@ -71,8 +71,8 @@ describe('inline node service status', () => {
     expect(api.getGostService).toHaveBeenCalledWith(node.id)
     expect(api.getNodeFirewallStatus).toHaveBeenCalledExactlyOnceWith(node.id)
     expect(api.getGostLogs).not.toHaveBeenCalled()
-    expect(view.text()).toContain('运行中')
     const gost = view.get('[aria-labelledby="gost-status-title"]')
+    expect(gost.get('span.ops-status.is-success[role="status"]').text()).toBe('运行中')
     expect(statusFields(gost).后端类型).toBe('systemd')
     const logToggle = view.get('button[aria-controls="node-gost-logs"]')
     expect(logToggle.attributes('aria-expanded')).toBe('false')
@@ -176,7 +176,7 @@ describe('inline node service status', () => {
     expect(health.find('time').exists()).toBe(false)
     restarting.resolve(response(active))
     await flushPromises()
-    expect(health.get('.firewall-startup').text()).toBe('正在检查')
+    expect(health.get('.firewall-startup.is-warning').text()).toBe('正在检查')
     expect(health.text()).toContain('正在重新检查防火墙后端和规则。')
     expect(api.getNodeFirewallStatus).toHaveBeenCalledTimes(2)
 
@@ -268,13 +268,13 @@ describe('inline node service status', () => {
   })
 
   it.each([
-    [false, 'waiting_panel', '等待面板', '等待面板下发出口端点状态。'],
-    [false, 'explicitly_disabled', '未启用', '节点配置将 firewall.enabled 设为 false。'],
-    [false, 'not_configured', '未启用', '节点尚未配置自动放行。'],
-    [true, 'invalid_configuration', '未启用', '节点的防火墙配置无效。'],
-    [true, 'unsupported_environment', '未启用', '当前节点环境不支持自动放行。'],
-    [false, undefined, '未启用', '节点未启用自动放行。']
-  ])('explains disabled automatic rules (%s, %s)', async (managed, disabledReason, badge, message) => {
+    [false, 'waiting_panel', '等待面板', 'is-muted', '等待面板下发出口端点状态。'],
+    [false, 'explicitly_disabled', '未启用', 'is-warning', '节点配置将 firewall.enabled 设为 false。'],
+    [false, 'not_configured', '未启用', 'is-warning', '节点尚未配置自动放行。'],
+    [true, 'invalid_configuration', '未启用', 'is-warning', '节点的防火墙配置无效。'],
+    [true, 'unsupported_environment', '未启用', 'is-warning', '当前节点环境不支持自动放行。'],
+    [false, undefined, '未启用', 'is-warning', '节点未启用自动放行。']
+  ])('explains disabled automatic rules (%s, %s)', async (managed, disabledReason, badge, tone, message) => {
     api.getGostService.mockResolvedValue(response(active))
     api.getNodeFirewallStatus.mockResolvedValue(response({
       backend: 'nftables', supported: false, managed, synchronized: false, disabled_reason: disabledReason
@@ -283,7 +283,9 @@ describe('inline node service status', () => {
     await flushPromises()
     const health = view.get('#node-firewall-status')
     expect(statusFields(health)).toEqual({ 自动放行后端: 'nftables' })
-    expect(health.get('.firewall-startup').text()).toBe(badge)
+    const startup = health.get('span.ops-status.firewall-startup[role="status"]')
+    expect(startup.text()).toBe(badge)
+    expect(startup.classes()).toContain(tone)
     expect(health.text()).toContain(message)
     expect(health.find('button, [role="switch"], [role="button"]').exists()).toBe(false)
     expect(api.getNodeNftConfig).not.toHaveBeenCalled()
@@ -302,13 +304,13 @@ describe('inline node service status', () => {
     await flushPromises()
     const health = view.get('#node-firewall-status')
     expect(statusFields(health).自动放行后端).toBe('UFW')
-    expect(health.get('.firewall-startup').text()).toBe('未启用')
+    expect(health.get('.firewall-startup.is-muted').text()).toBe('未启用')
     expect(health.text()).toContain('节点暂无出口端点。添加后自动启用。')
     expect(health.find('button, [role="switch"], [role="button"]').exists()).toBe(false)
 
     await click(view, '刷新')
-    expect(statusFields(health).同步状态).toBe('待同步')
-    expect(health.get('.firewall-startup').text()).toBe('已启用')
+    expect(health.get('dd .ops-status.is-warning').text()).toBe('待同步')
+    expect(health.get('.firewall-startup.is-success').text()).toBe('已启用')
     expect(health.text()).not.toContain('节点暂无出口端点。')
 
     await click(view, '刷新')
@@ -467,6 +469,7 @@ describe('node upgrades', () => {
     upgrade.resolve(response({ component: 'gost', target_version: 'v3.2.8', state: 'queued' }))
     await flushPromises()
     expect(view.get('.upgrade-job').text()).toContain('Gost升级v3.2.8等待执行')
+    expect(view.get('.upgrade-job[role="status"] .ops-status.is-warning').text()).toBe('等待执行')
     expect(gost.element.disabled).toBe(true)
 
     api.getNodeUpgradeStatus.mockResolvedValueOnce(response({
@@ -474,7 +477,7 @@ describe('node upgrades', () => {
     }))
     await click(view, '刷新版本状态')
     expect(view.get('[aria-labelledby="node-upgrade-gost"] dd').text()).toBe('v3.2.8')
-    expect(view.get('.upgrade-job').text()).toContain('升级成功')
+    expect(view.get('.upgrade-job .ops-status.is-success').text()).toBe('升级成功')
     await click(view, '关闭')
     expect(view.emitted('update:modelValue')).toEqual([[false]])
   })

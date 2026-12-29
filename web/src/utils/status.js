@@ -6,6 +6,17 @@ export const forwardingStates = {
   error: { label: '异常', icon: Warning, tone: 'danger' }
 }
 
+export function statusMetrics(states, rows, getStatus = row => row.status) {
+  const counts = new Map()
+  for (const row of rows ?? []) {
+    const status = getStatus(row)
+    counts.set(status, (counts.get(status) ?? 0) + 1)
+  }
+  return Object.entries(states).map(([status, state]) => ({
+    ...state, status, value: rows == null ? null : counts.get(status) ?? 0
+  }))
+}
+
 export const auditActions = {
   create: { label: '创建', tone: 'success' },
   update: { label: '更新', tone: 'warning' },

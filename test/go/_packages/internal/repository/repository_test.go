@@ -222,11 +222,10 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 		tunnelDetail.ExitNode.ID != exit.ID || tunnelDetail.Remark != "persisted" || tunnelDetail.ChainID != "relay-chain" || tunnelDetail.ServiceID != "relay-service" {
 		t.Fatalf("related tunnel details: %+v", tunnelDetail)
 	}
-	entryDetail, err := nodes.FindByIDWithRelations(entry.ID)
+	entryDetail, err := nodes.FindForDeletion(entry.ID)
 	mustPersist(t, err)
-	if len(entryDetail.Rules) != 1 || entryDetail.Rules[0].ID != direct.ID || len(entryDetail.EntryTunnels) != 1 ||
-		entryDetail.EntryTunnels[0].ID != tunnel.ID || len(entryDetail.ExitTunnels) != 0 {
-		t.Fatalf("related node details: %+v", entryDetail)
+	if entryDetail.Name != entry.Name || !entryDetail.HasRules || !entryDetail.HasTunnels {
+		t.Fatalf("node deletion check: %+v", entryDetail)
 	}
 	byNode, err := rules.FindByEntryNodeID(entry.ID, []model.GostTunnel{tunnel, other})
 	mustPersist(t, err)
@@ -273,7 +272,6 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	}
 
 	mustPersist(t, rules.StopByNodeID(entry.ID))
-	mustPersist(t, rules.StopByTunnelNodeID(entry.ID))
 	mustPersist(t, tunnels.StopByNodeID(entry.ID))
 	ruleSummary, err := rules.Summary()
 	mustPersist(t, err)
@@ -310,7 +308,7 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	}
 }
 
-func TestStopByTunnelNodeIDScopesRunningRulesWithoutLoadingTunnels(t *testing.T) {
+func TestStopByNodeIDStopsDirectAndTunnelRulesInOneUpdate(t *testing.T) {
 	db := openRepositoryDB(t)
 	nodes := []model.GostNode{{Name: "offline"}, {Name: "a"}, {Name: "b"}}
 	mustPersist(t, db.Create(&nodes).Error)
@@ -328,23 +326,31 @@ func TestStopByTunnelNodeIDScopesRunningRulesWithoutLoadingTunnels(t *testing.T)
 			Name: tunnels[i].Name, TunnelID: &tunnels[i].ID, Type: model.RuleTypeTunnel, Status: model.RuleStatusRunning,
 		})
 	}
-	rules = append(rules, model.GostRule{Name: "failed", TunnelID: &tunnels[0].ID, Type: model.RuleTypeTunnel, Status: model.RuleStatusError})
+	rules = append(rules,
+		model.GostRule{Name: "failed", TunnelID: &tunnels[0].ID, Type: model.RuleTypeTunnel, Status: model.RuleStatusError},
+		model.GostRule{Name: "direct", NodeID: &offline, Status: model.RuleStatusRunning},
+		model.GostRule{Name: "other direct", NodeID: &a, Status: model.RuleStatusRunning},
+	)
 	mustPersist(t, db.Create(&rules).Error)
 	mustPersist(t, db.Delete(&tunnels[3]).Error)
 
-	reads := 0
+	var reads, writes int
 	mustPersist(t, db.Callback().Query().After("gorm:query").Register("test:count_reads", func(tx *gorm.DB) {
 		if !tx.DryRun {
 			reads++
 		}
 	}))
-	mustPersist(t, NewRuleRepository(db).StopByTunnelNodeID(offline))
-	if reads != 0 {
-		t.Fatalf("stopping tunnel rules issued %d separate reads", reads)
+	mustPersist(t, db.Callback().Update().After("gorm:update").Register("test:count_updates", func(*gorm.DB) { writes++ }))
+	mustPersist(t, NewRuleRepository(db).StopByNodeID(offline))
+	if reads != 0 || writes != 1 {
+		t.Fatalf("stopping rules issued %d reads and %d writes, want one update", reads, writes)
 	}
 	var got []model.RuleStatus
 	mustPersist(t, db.Model(&model.GostRule{}).Order("id").Pluck("status", &got).Error)
-	want := []model.RuleStatus{model.RuleStatusStopped, model.RuleStatusStopped, model.RuleStatusRunning, model.RuleStatusRunning, model.RuleStatusError}
+	want := []model.RuleStatus{
+		model.RuleStatusStopped, model.RuleStatusStopped, model.RuleStatusRunning, model.RuleStatusRunning,
+		model.RuleStatusError, model.RuleStatusStopped, model.RuleStatusRunning,
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("rule statuses = %v, want %v", got, want)
 	}
@@ -423,8 +429,8 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 	if _, _, err := logs.List(opt); err == nil {
 		t.Fatal("log list silently ignored a query error")
 	}
-	if _, err := nodes.FindByIDWithRelations(offline.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
-		t.Fatalf("absent node with relations: %v", err)
+	if _, err := nodes.FindForDeletion(offline.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("absent node deletion check: %v", err)
 	}
 	mustPersist(t, db.Migrator().DropTable(&model.GostNode{}))
 	if _, _, err := rules.List(NewPageQuery(1, 10), 0); err == nil {

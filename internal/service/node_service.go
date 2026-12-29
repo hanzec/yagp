@@ -184,30 +184,23 @@ func (s *NodeService) RevokeCredentials(ctx context.Context, id uint) error {
 	return nil
 }
 
-// Delete 删除节点
-// 删除前会检查节点是否存在以及是否有关联的转发规则
+// Delete 删除没有关联规则或隧道的节点。
 func (s *NodeService) Delete(id uint, username, ip, userAgent string) error {
-	// 查询节点（包含关联）
-	node, err := s.nodeRepo.FindByIDWithRelations(id)
+	node, err := s.nodeRepo.FindForDeletion(id)
+	if stderrors.Is(err, gorm.ErrRecordNotFound) {
+		return errors.ErrNodeNotFound
+	}
 	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.ErrNodeNotFound
-		}
 		return err
 	}
-
-	// 检查是否有关联的规则
-	if len(node.Rules) > 0 {
+	if node.HasRules {
 		return errors.ErrNodeHasRules
 	}
-
-	// 删除节点前，用户需要手动删除相关隧道
-	if len(node.EntryTunnels) > 0 || len(node.ExitTunnels) > 0 {
+	if node.HasTunnels {
 		return errors.ErrNodeHasTunnels
 	}
 
-	// 删除节点
-	if err = s.nodeRepo.Delete(id); err != nil {
+	if err := s.nodeRepo.Delete(id); err != nil {
 		return err
 	}
 	gost.DisconnectNode(id)

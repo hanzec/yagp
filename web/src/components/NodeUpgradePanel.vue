@@ -12,9 +12,7 @@
       <section class="upgrade-component" :aria-labelledby="'node-upgrade-' + component" :aria-busy="busy">
         <header class="upgrade-component-header">
           <h3 class="ops-subsection-title" :id="'node-upgrade-' + component">{{ componentNames[component] }}</h3>
-          <span v-if="component === 'daemon'" class="ops-status" :class="'is-' + availability.tone">
-            {{ availability.label }}
-          </span>
+          <StatusBadge v-if="component === 'daemon'" :state="availability" />
         </header>
         <dl v-if="component === 'daemon'" class="upgrade-versions">
           <div><dt>守护程序版本</dt><dd class="ops-mono">{{ status.daemon_version || '未上报' }}</dd></div>
@@ -45,7 +43,7 @@
         <div class="upgrade-job-heading">
           <strong>{{ componentNames[status.component] || '节点' }}升级</strong>
           <span v-if="status.target_version" class="ops-mono ops-muted">{{ status.target_version }}</span>
-          <span class="ops-status" :class="'is-' + jobStatus.tone">{{ jobStatus.label }}</span>
+          <StatusBadge :state="jobStatus" />
         </div>
         <p v-if="status.state === 'failed' && status.error" class="upgrade-error">{{ status.error }}</p>
         <p v-else-if="pollPaused" class="ops-muted">已暂停自动查询。请刷新版本状态继续检查，或查看节点守护程序是否在线。</p>
@@ -63,6 +61,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import StatusBadge from '@/components/StatusBadge.vue'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 import { getNodeUpgradeStatus, upgradeNodeComponent } from '@/api/node'
 

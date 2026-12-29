@@ -83,7 +83,13 @@ func TestNodeEnrollmentAndDeletion(t *testing.T) {
 	rule := model.GostRule{Name: "forward", NodeID: &node.ID, ListenPort: 8080}
 	tunnel := model.GostTunnel{Name: "relay", EntryNodeID: node.ID, ExitNodeID: other.ID}
 	saveServiceFixtures(t, db, &rule, &tunnel)
+	queries := &queryCounter{Interface: db.Logger}
+	s = NewNodeService(db.Session(&gorm.Session{Logger: queries}), fingerprint)
 	requireServiceError(t, s.Delete(node.ID, testAdmin, testIP, testAgent), bizerrors.ErrNodeHasRules)
+	if queries.count != 1 {
+		t.Fatalf("node deletion check issued %d queries, want one", queries.count)
+	}
+	requireServiceError(t, s.Delete(other.ID, testAdmin, testIP, testAgent), bizerrors.ErrNodeHasTunnels)
 	requireServiceError(t, db.Delete(&rule).Error, nil)
 	requireServiceError(t, s.Delete(node.ID, testAdmin, testIP, testAgent), bizerrors.ErrNodeHasTunnels)
 	requireServiceError(t, db.Delete(&tunnel).Error, nil)

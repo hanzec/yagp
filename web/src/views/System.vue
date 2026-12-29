@@ -205,7 +205,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { Bell, Coin, Connection, InfoFilled, Message, Monitor } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import PanelDialog from '@/components/PanelDialog.vue'
-import { confirmPanelAction } from '@/utils/panel-dialog'
+import { confirmPanelAction, validatePanelForm } from '@/utils/panel-dialog'
 import { backupSystem, getSystemConfig, sendTestBark, sendTestEmail, updateSystemConfig } from '@/api/system'
 import GostRulesetSettings from '@/components/GostRulesetSettings.vue'
 import GostRulesetCatalog from '@/components/GostRulesetCatalog.vue'
@@ -341,12 +341,7 @@ function openTestEmail() {
 }
 
 async function confirmTestEmail() {
-  if (testEmailSending.value) return
-  if (!await testEmailFormRef.value.validate().catch(() => false)) {
-    await nextTick()
-    testEmailFormRef.value.$el.querySelector('.is-error input')?.focus()
-    return
-  }
+  if (testEmailSending.value || !await validatePanelForm(testEmailFormRef.value)) return
   testEmailSending.value = true
   testEmailError.value = false
   try {

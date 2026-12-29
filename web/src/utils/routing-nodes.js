@@ -1,8 +1,9 @@
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { getRoutingNodes } from '@/api/node'
 
 export function useRoutingNodes() {
   const nodeList = ref([])
+  const nodesById = computed(() => new Map(nodeList.value.map(node => [node.id, node])))
   const nodeOptionsLoading = ref(false)
   const nodeOptionsError = ref(false)
 
@@ -20,5 +21,5 @@ export function useRoutingNodes() {
   }
 
   onMounted(fetchNodes)
-  return { nodeList, nodeOptionsLoading, nodeOptionsError, fetchNodes }
+  return { nodeList, nodesById, nodeOptionsLoading, nodeOptionsError, fetchNodes }
 }

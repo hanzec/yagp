@@ -193,14 +193,24 @@ func (r *NodeRepository) FindByID(id uint) (*model.GostNode, error) {
 	return &node, nil
 }
 
-// FindByIDWithRelations 根据 ID 查询节点（包含关联）
-func (r *NodeRepository) FindByIDWithRelations(id uint) (*model.GostNode, error) {
-	var node model.GostNode
-	err := r.DB.Preload("Rules").Preload("EntryTunnels").Preload("ExitTunnels").First(&node, id).Error
-	if err != nil {
-		return nil, err
-	}
-	return &node, nil
+type NodeDeletionCheck struct {
+	Name       string
+	HasRules   bool
+	HasTunnels bool
+}
+
+func (r *NodeRepository) FindForDeletion(id uint) (NodeDeletionCheck, error) {
+	var node NodeDeletionCheck
+	rules := r.DB.Model(&model.GostRule{}).Select("1").Where("node_id = ?", id)
+	err := r.DB.Model(&model.GostNode{}).
+		Select("name, EXISTS (?) AS has_rules, EXISTS (?) AS has_tunnels", rules, tunnelIDsForNode(r.DB, id)).
+		Where("id = ?", id).Take(&node).Error
+	return node, err
+}
+
+func tunnelIDsForNode(db *gorm.DB, nodeID uint) *gorm.DB {
+	return db.Model(&model.GostTunnel{}).Select("id").
+		Where("entry_node_id = ? OR exit_node_id = ?", nodeID, nodeID)
 }
 
 // List 查询节点列表

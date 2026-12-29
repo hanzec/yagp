@@ -268,6 +268,7 @@
 
 <script setup>
 import StatusBadge from '@/components/StatusBadge.vue'
+import { statusMetrics } from '@/utils/status'
 import { ref, reactive, computed, defineAsyncComponent, nextTick, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -321,11 +322,8 @@ const {
 } = usePagedInventory(getNodeList, { keyword: '', status: '', tag: '' })
 const nodeMetrics = computed(() => [
   { label: '筛选结果', value: total.value, detail: '全部匹配节点', icon: Monitor },
-  ...Object.entries(nodeStates).map(([status, state]) => ({
-    ...state,
-    value: total.value === null ? null : nodeList.value.filter(node => nodeHealthStatus(node) === status).length,
-    detail: '当前页'
-  }))
+  ...statusMetrics(nodeStates, total.value === null ? null : nodeList.value, nodeHealthStatus)
+    .map(state => ({ ...state, detail: '当前页' }))
 ])
 
 const dialogVisible = ref(false)
@@ -581,8 +579,7 @@ const handleSubmit = async () => {
   submitLoading.value = true
   submitError.value = ''
   try {
-    const valid = await formRef.value.validate().catch(() => false)
-    if (!valid) return
+    if (!await formRef.value.validate()) return
 
     const original = editingNode.value
     const node = nodePayload(original)

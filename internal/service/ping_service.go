@@ -32,7 +32,6 @@ func (s *RuleSyncService) updateNodeHealth(node model.GostNode, configErr error)
 		s.refreshNodeVersions(node, time.Now())
 	} else {
 		_ = s.ruleRepo.StopByNodeID(node.ID)
-		_ = s.ruleRepo.StopByTunnelNodeID(node.ID)
 		_ = s.tunnelRepo.StopByNodeID(node.ID)
 	}
 

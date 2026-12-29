@@ -260,8 +260,8 @@
 
 <script setup>
 import StatusBadge from '@/components/StatusBadge.vue'
-import { forwardingStates } from '@/utils/status'
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { forwardingStates, statusMetrics } from '@/utils/status'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { hasTunnelBindings, needsStop } from '@/utils/rule-state'
 import { copiedName, useInventoryPolling, usePagedInventory } from '@/utils/inventory-list'
@@ -272,7 +272,7 @@ import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
 import { formatEndpoint, mappedConnectEndpoint } from '@/utils/node-address-mapping'
 import { formatBytes } from '@/utils/node-display'
-import { confirmPanelDelete } from '@/utils/panel-dialog'
+import { confirmPanelDelete, focusFirstError } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, targetRoutingFields, targetRoutingPayload } from '@/utils/target-policy'
 import { ArrowDown, CircleCheck, Plus, Search, Switch } from '@element-plus/icons-vue'
@@ -281,7 +281,7 @@ import MetricStrip from '@/components/MetricStrip.vue'
 import { useRoutingNodes } from '@/utils/routing-nodes'
 import { checkRuleListener, createRule, deleteRule, getRuleList, startRule, stopRule, updateRule } from '@/api/rule'
 
-const { nodeList, nodeOptionsLoading, nodeOptionsError, fetchNodes } = useRoutingNodes()
+const { nodeList, nodesById, nodeOptionsLoading, nodeOptionsError, fetchNodes } = useRoutingNodes()
 const {
   items: ruleList, total, loading, loadError: listError, fetchData,
   page, pageSize, filters, hasFilters, applyFilters, clearFilters
@@ -301,12 +301,10 @@ const listenerReasons = {
 }
 const summary = computed(() => {
   const unavailable = (loading.value || listError.value) && !ruleList.value.length
-  const count = status => unavailable ? null : ruleList.value.filter(rule => rule.status === status).length
   return [
     { label: '匹配端点', value: unavailable ? null : total.value, detail: '所有匹配页', icon: Switch },
-    ...Object.entries(forwardingStates).map(([status, state]) => ({
-      ...state, label: '本页' + state.label, value: count(status),
-      icon: status === 'running' ? CircleCheck : state.icon
+    ...statusMetrics(forwardingStates, unavailable ? null : ruleList.value).map(state => ({
+      ...state, label: '本页' + state.label, icon: state.status === 'running' ? CircleCheck : state.icon
     }))
   ]
 })
@@ -336,7 +334,7 @@ const form = reactive({
 })
 const transparentEntry = computed(() => form.role === 'entry' && form.protocol === 'red')
 
-const selectedNode = computed(() => nodeList.value.find(item => item.id === form.node_id) ||
+const selectedNode = computed(() => nodesById.value.get(form.node_id) ||
   (editor.value.node?.id === form.node_id ? editor.value.node : undefined))
 const selectedConnectEndpoint = computed(() => mappedConnectEndpoint(selectedNode.value, form.listen_ip, form.listen_port))
 const listenAddressOptions = computed(() => {
@@ -405,8 +403,7 @@ const handleSubmit = async () => {
     const valid = await formRef.value.validate().catch(() => false)
     if (!dialogVisible.value || current !== editor.value) return
     if (!valid) {
-      await nextTick()
-      formRef.value?.$el.querySelector('.el-form-item.is-error input, .el-form-item.is-error textarea')?.focus()
+      await focusFirstError(formRef.value)
       return
     }
     const payload = {

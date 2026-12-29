@@ -153,10 +153,11 @@ func (r *RuleRepository) UpdateObserverID(id uint, observerID string) error {
 	return r.UpdateField(&model.GostRule{}, id, "observer_id", observerID)
 }
 
-// StopByNodeID 停止指定节点的所有规则
+// StopByNodeID 停止该节点的直连规则及经过该节点的隧道规则。
 func (r *RuleRepository) StopByNodeID(nodeID uint) error {
 	return r.DB.Model(&model.GostRule{}).
-		Where("node_id = ? AND status = ?", nodeID, model.RuleStatusRunning).
+		Where("status = ?", model.RuleStatusRunning).
+		Where("node_id = ? OR tunnel_id IN (?)", nodeID, tunnelIDsForNode(r.DB, nodeID)).
 		Update("status", model.RuleStatusStopped).Error
 }
 
@@ -181,13 +182,4 @@ func (r *RuleRepository) UpdateTrafficSample(id uint, delta, observed model.Obse
 		return ErrTrafficCounterOverflow
 	}
 	return result.Error
-}
-
-// StopByTunnelNodeID 停止以指定节点为入口或出口的隧道所关联的运行中规则。
-func (r *RuleRepository) StopByTunnelNodeID(nodeID uint) error {
-	tunnels := r.DB.Model(&model.GostTunnel{}).Select("id").
-		Where("entry_node_id = ? OR exit_node_id = ?", nodeID, nodeID)
-	return r.DB.Model(&model.GostRule{}).
-		Where("tunnel_id IN (?) AND status = ?", tunnels, model.RuleStatusRunning).
-		Update("status", model.RuleStatusStopped).Error
 }

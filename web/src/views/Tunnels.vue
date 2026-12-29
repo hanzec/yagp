@@ -63,7 +63,7 @@
           </thead>
           <tbody role="rowgroup">
             <tr
-              v-for="tunnel in pagedTunnels"
+              v-for="{ tunnel, paths, count, exit, connectEndpoint } in pagedTunnels"
               :key="tunnel.id"
               class="tunnel-list-row"
               role="row"
@@ -81,9 +81,9 @@
               </td>
               <td class="tunnel-route-cell" role="cell">
                 <span class="inventory-cell-label" aria-hidden="true">转发路径</span>
-                <div v-if="pathsByID[tunnel.id].length > 1" class="tunnel-paths">
-                  <span v-for="path in pathsByID[tunnel.id].slice(0, 3)" :key="path.id">{{ nodeName(path, 'entry') }} → {{ nodeName(path, 'exit') }}</span>
-                  <span v-if="pathsByID[tunnel.id].length > 3" class="ops-muted">共 {{ pathsByID[tunnel.id].length }} 条路径</span>
+                <div v-if="paths.length > 1" class="tunnel-paths">
+                  <span v-for="path in paths.slice(0, 3)" :key="path.id">{{ nodeName(path, 'entry') }} → {{ nodeName(path, 'exit') }}</span>
+                  <span v-if="paths.length > 3" class="ops-muted">共 {{ paths.length }} 条路径</span>
                 </div>
                 <div v-else class="tunnel-route">
                   <span>
@@ -101,15 +101,15 @@
               </td>
               <td role="cell">
                 <span class="inventory-cell-label" aria-hidden="true">Relay</span>
-                <span v-if="connectionCount(tunnel) > 1">{{ connectionCount(tunnel) }} 组端点</span>
+                <span v-if="count > 1">{{ count }} 组端点</span>
                 <template v-else>
-                  <strong class="ops-mono">{{ (tunnel.exit_rule?.role === 'exit' ? tunnelExitConfig(tunnel).protocol : tunnel.protocol)?.toUpperCase() || '—' }}</strong>
+                  <strong class="ops-mono">{{ (exit?.role === 'exit' ? exit.protocol : tunnel.protocol)?.toUpperCase() || '—' }}</strong>
                   <span class="inventory-secondary ops-muted">
-                    <template v-if="relayConnectEndpoints[tunnel.id]">本机监听 </template>
-                    <span class="ops-mono">{{ tunnel.exit_rule ? listenEndpoint(tunnelExitConfig(tunnel)) : ':' + (tunnel.relay_port || '—') }}</span>
+                    <template v-if="connectEndpoint">本机监听 </template>
+                    <span class="ops-mono">{{ exit ? listenEndpoint(exit) : ':' + (tunnel.relay_port || '—') }}</span>
                   </span>
-                  <span v-if="relayConnectEndpoints[tunnel.id]" class="inventory-secondary ops-muted">
-                    源端连接 <span class="ops-mono">{{ relayConnectEndpoints[tunnel.id] }}</span>
+                  <span v-if="connectEndpoint" class="inventory-secondary ops-muted">
+                    源端连接 <span class="ops-mono">{{ connectEndpoint }}</span>
                   </span>
                 </template>
               </td>
@@ -132,10 +132,10 @@
                     </el-button>
                     <template #dropdown>
                       <el-dropdown-menu>
-                        <el-dropdown-item command="edit" :disabled="connectionCount(tunnel) === 1 && tunnel.status === 'running'">编辑隧道</el-dropdown-item>
+                        <el-dropdown-item command="edit" :disabled="count === 1 && tunnel.status === 'running'">编辑隧道</el-dropdown-item>
                         <el-dropdown-item command="connect">添加连接</el-dropdown-item>
                         <el-dropdown-item v-if="tunnel.status === 'error'" command="stop">停止隧道</el-dropdown-item>
-                        <el-dropdown-item v-if="connectionCount(tunnel) === 1" command="copy">复制隧道</el-dropdown-item>
+                        <el-dropdown-item v-if="count === 1" command="copy">复制隧道</el-dropdown-item>
                         <el-dropdown-item command="delete" divided class="inventory-danger">删除隧道</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
@@ -238,7 +238,7 @@
             <div><span class="ops-muted">出口</span><strong>{{ exitEntrance?.name }}</strong><span>{{ exitEntrance?.node?.name || '节点 #' + exitEntrance?.node_id }}</span></div>
           </div>
           <p v-if="joiningTunnel" class="tunnel-form-hint ops-muted">{{ connectedTunnels.every(tunnel => tunnel.status === 'running') ? '连接将在该隧道中启动。' : '连接会随该隧道一起启动。' }}</p>
-          <p v-if="exitEntrance?.role === 'exit' && connections.some(connection => connection.exit_rule_id === form.exit_rule_id && connection.status === 'running')" class="tunnel-form-hint ops-muted">共用出口仅更新来源 IP 白名单，保留已有服务和链路配置。</p>
+          <p v-if="exitEntrance?.role === 'exit' && selectedExitInUse" class="tunnel-form-hint ops-muted">共用出口仅更新来源 IP 白名单，保留已有服务和链路配置。</p>
         </section>
         <div v-show="isEdit || createStep === 2" class="inventory-form-grid">
           <el-form-item v-if="legacyEdit" label="协议" prop="protocol">
@@ -317,7 +317,7 @@
 
 <script setup>
 import StatusBadge from '@/components/StatusBadge.vue'
-import { forwardingStates } from '@/utils/status'
+import { forwardingStates, statusMetrics } from '@/utils/status'
 import { computed, nextTick, ref, reactive, watch, onMounted } from 'vue'
 import { copiedName, loadAllPages, useInventoryFilters, useInventoryPolling } from '@/utils/inventory-list'
 import { useRouter } from 'vue-router'
@@ -330,7 +330,7 @@ import TunnelTestDialog from '@/components/TunnelTestDialog.vue'
 import FixedTargetFields from '@/components/FixedTargetFields.vue'
 import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
-import { confirmPanelDelete } from '@/utils/panel-dialog'
+import { confirmPanelDelete, focusFirstError, validatePanelForm } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, targetStrategies } from '@/utils/target-policy'
 import { ArrowDown, Connection, Plus, Right, Search } from '@element-plus/icons-vue'
@@ -345,7 +345,7 @@ import { nodeAddresses } from '@/utils/node-display'
 const router = useRouter()
 const openTunnelDetail = (id) => router.push({ name: 'TunnelDetail', params: { id } })
 
-const { nodeList, nodeOptionsLoading, nodeOptionsError, fetchNodes } = useRoutingNodes()
+const { nodeList, nodesById, nodeOptionsLoading, nodeOptionsError, fetchNodes } = useRoutingNodes()
 const entryList = ref([])
 const entryOptionsLoading = ref(false)
 const entryOptionsError = ref(false)
@@ -353,36 +353,42 @@ const page = ref(1)
 const pageSize = ref(10)
 const { filters, applied, hasFilters, applyFilters, clearFilters } = useInventoryFilters({ keyword: '', node_id: '', status: '' }, () => {
   page.value = 1
-  fetchData()
+  // Filtering uses the complete inventory. Only retry a missing or failed load.
+  if (loading.value || loadError.value) fetchData()
 })
 const { items: tunnelList, total: loadedTotal, loading, loadError, fetchData } = useTunnelInventory()
 const connectionCount = tunnel => connectionsOf(tunnel).length
-const connections = computed(() => tunnelList.value.flatMap(connectionsOf))
-const pathsByID = computed(() => Object.fromEntries(tunnelList.value.map(tunnel => [tunnel.id, tunnelPaths(tunnel)])))
 const nodeName = (tunnel, role) => {
   const id = tunnel[role + '_node_id']
-  return tunnel[role + '_node']?.name || nodeList.value.find(node => node.id === id)?.name || '节点 #' + id
+  return tunnel[role + '_node']?.name || nodesById.value.get(id)?.name || '节点 #' + id
 }
 const matchingTunnels = computed(() => {
   const { keyword, node_id, status } = applied
+  if (!hasFilters.value) return tunnelList.value
   const query = keyword.toLocaleLowerCase()
+  const matches = value => value?.toLocaleLowerCase().includes(query)
   return tunnelList.value.filter(tunnel => {
-    const paths = pathsByID.value[tunnel.id]
-    return (!node_id || paths.some(path => path.entry_node_id === node_id || path.exit_node_id === node_id)) &&
-      (!status || tunnel.status === status) &&
-      (!query || [tunnel.name, tunnel.remark, String(tunnel.id), '#' + tunnel.id,
-        ...paths.flatMap(path => [nodeName(path, 'entry'), nodeName(path, 'exit')])].some(value => value?.toLocaleLowerCase().includes(query)))
+    if (status && tunnel.status !== status) return false
+    const connections = connectionsOf(tunnel)
+    if (node_id && !connections.some(link => link.entry_node_id === node_id || link.exit_node_id === node_id)) return false
+    if (!query) return true
+    return [tunnel.name, tunnel.remark, '#' + tunnel.id].some(matches) ||
+      connections.some(link => matches(nodeName(link, 'entry')) || matches(nodeName(link, 'exit')))
   })
 })
 const total = computed(() => loadedTotal.value === null ? null : matchingTunnels.value.length)
-const pagedTunnels = computed(() => matchingTunnels.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value))
+const pagedTunnels = computed(() => {
+  const start = (page.value - 1) * pageSize.value
+  return matchingTunnels.value.slice(start, start + pageSize.value).map(tunnel => {
+    const exit = tunnelExitConfig(tunnel)
+    const connectEndpoint = mappedConnectEndpoint(tunnel.exit_node, exit?.listen_ip, exit?.listen_port || tunnel.relay_port)
+    return { tunnel, paths: tunnelPaths(tunnel), count: connectionCount(tunnel), exit, connectEndpoint }
+  })
+})
 watch([total, pageSize], () => { page.value = Math.min(page.value, Math.max(1, Math.ceil((total.value || 0) / pageSize.value))) })
 const tunnelMetrics = computed(() => [
   { label: '隧道', value: total.value, icon: Connection },
-  ...Object.entries(forwardingStates).map(([status, state]) => ({
-    ...state,
-    value: total.value === null ? null : matchingTunnels.value.filter(tunnel => tunnel.status === status).length
-  }))
+  ...statusMetrics(forwardingStates, total.value === null ? null : matchingTunnels.value)
 ])
 
 const activeTunnelId = ref(null)
@@ -415,8 +421,9 @@ const listenEndpoint = rule => formatEndpoint(rule.listen_ip, rule.listen_port)
 const entranceLabel = rule => `${rule.name} · ${rule.node?.name || '节点 #' + rule.node_id} · ${rule.protocol === 'red' ? '透明转发（HTTP/HTTPS）' : rule.protocol.toUpperCase()} ${listenEndpoint(rule)}`
 const entryEntrance = computed(() => entryList.value.find(rule => rule.id === form.entry_rule_id))
 const exitEntrance = computed(() => entryList.value.find(rule => rule.id === form.exit_rule_id))
-const exitHasPendingChanges = computed(() => !!exitEntrance.value?.applied_endpoint &&
-  connections.value.some(connection => connection.exit_rule_id === form.exit_rule_id && connection.status === 'running'))
+const selectedExitInUse = computed(() => tunnelList.value.some(tunnel => connectionsOf(tunnel).some(connection =>
+  connection.exit_rule_id === form.exit_rule_id && connection.status === 'running')))
+const exitHasPendingChanges = computed(() => !!exitEntrance.value?.applied_endpoint && selectedExitInUse.value)
 const selectedExitConfig = computed(() => exitHasPendingChanges.value
   ? appliedRuleConfig(exitEntrance.value) : exitEntrance.value)
 const connectedTunnels = computed(() => {
@@ -438,7 +445,7 @@ const endpointNode = (role, rule) => {
   const legacy = legacyEdit.value ? savedTunnel.value : null
   const reported = legacy ? legacy[role + '_node'] : rule?.node
   const id = legacy ? reported?.id ?? legacy[role + '_node_id'] : rule?.node_id
-  return nodeList.value.find(node => node.id === id) || reported || (id ? { id } : null)
+  return nodesById.value.get(id) || reported || (id ? { id } : null)
 }
 const allowlistSourceNode = computed(() => endpointNode('entry', entryEntrance.value))
 const allowlistAddresses = computed(() => {
@@ -453,9 +460,6 @@ const exitOwnsTargets = computed(() => !legacyEdit.value && exitEntrance.value?.
 const exitRouting = computed(() => targetRoutingFields(selectedExitConfig.value))
 const legacyTargetEdit = computed(() => !legacyEdit.value && !!exitEntrance.value && !exitOwnsTargets.value)
 const selectedRelayConnectEndpoint = computed(() => mappedConnectEndpoint(selectedExitConfig.value?.node, selectedExitConfig.value?.listen_ip, selectedExitConfig.value?.listen_port))
-const relayConnectEndpoints = computed(() => Object.fromEntries(tunnelList.value.map(tunnel => [
-  tunnel.id, mappedConnectEndpoint(tunnel.exit_node, tunnelExitConfig(tunnel)?.listen_ip, tunnelExitConfig(tunnel)?.listen_port || tunnel.relay_port)
-])))
 const availableEntrances = computed(() => entryList.value.filter(rule => {
   if (hasTunnelBindings(rule)) {
     return !!rule.role || rule.linked_tunnel_id === editId.value || rule.linked_tunnels?.some(tunnel => tunnel.id === editId.value)
@@ -545,11 +549,7 @@ const nextCreateStep = async () => {
   if (!formRef.value || submitDisabled.value) return
   const fields = ['entry_rule_id', 'exit_rule_id']
   if (!joiningTunnel.value) fields.push('name')
-  if (!await formRef.value.validateField(fields).catch(() => false)) {
-    await nextTick()
-    formRef.value.$el.querySelector('.el-form-item.is-error input')?.focus()
-    return
-  }
+  if (!await validatePanelForm(formRef.value, fields)) return
   createStep.value = 2
   await nextTick()
   reviewHeading.value?.focus()
@@ -567,8 +567,7 @@ const handleSubmit = async () => {
     if (!await formRef.value.validate().catch(() => false)) {
       submitLoading.value = false
       if (!isEdit.value && (!name.trim() || !entry_rule_id || !exit_rule_id)) createStep.value = 1
-      await nextTick()
-      formRef.value.$el.querySelector('.el-form-item.is-error input, .el-form-item.is-error textarea')?.focus()
+      await focusFirstError(formRef.value)
       return
     }
     const payload = { name, remark }

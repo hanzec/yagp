@@ -8,8 +8,10 @@ import (
 
 func (r *TunnelRepository) RunningTunnelsForProbe(ctx context.Context) ([]model.GostTunnel, error) {
 	var tunnels []model.GostTunnel
-	err := r.DB.WithContext(ctx).Where("status = ?", model.TunnelStatusRunning).
-		Preload("EntryNode").Preload("ExitNode").Order("id").Find(&tunnels).Error
+	session := r.DB.Select("id", "status", "username", "password")
+	err := r.DB.WithContext(ctx).Select("tunnels.id, tunnels.chain_id, tunnels.entry_node_id, tunnels.exit_node_id").
+		Joins("EntryNode", session).Joins("ExitNode", session).
+		Where("tunnels.status = ?", model.TunnelStatusRunning).Order("tunnels.id").Find(&tunnels).Error
 	return tunnels, err
 }
 
