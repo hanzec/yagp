@@ -134,14 +134,8 @@ func (h *NodeHandler) GetByID(c *gin.Context) {
 // List 获取节点列表
 func (h *NodeHandler) List(c *gin.Context) {
 	var req dto.NodeListReq
-	if err := c.ShouldBindQuery(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	nodes, total, err := h.nodeService.List(&req)
-	if err != nil {
-		response.HandleError(c, err)
+	nodes, total, ok := loadPage(c, &req, h.nodeService.List)
+	if !ok {
 		return
 	}
 

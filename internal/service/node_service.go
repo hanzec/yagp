@@ -264,16 +264,8 @@ func (s *NodeService) GetByID(id uint) (*model.GostNode, error) {
 
 // List 获取节点列表
 func (s *NodeService) List(req *dto.NodeListReq) ([]model.GostNode, int64, error) {
-	// 设置默认值
 	req.SetDefaults()
-
-	opt := &repository.QueryOption{
-		Pagination: &repository.Pagination{
-			Page:     req.Page,
-			PageSize: req.PageSize,
-		},
-		Conditions: make(map[string]any),
-	}
+	opt := repository.NewPageQuery(req.Page, req.PageSize)
 
 	switch req.Status {
 	case model.NodeHealthUpgradeRequired, string(model.NodeStatusOnline):

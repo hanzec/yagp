@@ -33,7 +33,9 @@ describe('audit logs', () => {
     expect(wrapper.findAll('.metric-strip-value').map(item => item.text())).toEqual(['15', '2', '2', '1'])
     expect(wrapper.get('time').attributes('datetime')).toBe(createdAt)
     expect(wrapper.get('time').text()).toBe(new Date(createdAt).toLocaleString('zh-CN', { hour12: false }))
-    expect(wrapper.get('tbody').text()).toContain('custom')
+    expect(wrapper.findAll('tbody .ops-status').map(badge => [badge.text(), badge.classes().find(name => name.startsWith('is-'))])).toEqual([
+      ['删除', 'is-danger'], ['更新', 'is-warning'], ['custom', 'is-muted'], ['—', 'is-muted']
+    ])
     expect(wrapper.get('tbody').text()).toContain('other')
     expect(wrapper.findAll('tbody tr')[1].get('[data-label="资源"]').text()).toContain('端点')
     expect(select(wrapper, 'audit-resource').findAllComponents(ElOption).map(option => [option.props('label'), option.props('value')])).toEqual([
@@ -44,6 +46,7 @@ describe('audit logs', () => {
     await wrapper.get('[aria-label="查看操作记录 9"]').trigger('click')
     const details = wrapper.get('[role="dialog"]')
     expect(details.attributes('aria-label')).toBe('操作记录 #9')
+    expect(details.get('.ops-status.is-danger').text()).toBe('删除')
     expect(details.get('pre').text()).toBe('Removed a decommissioned node')
     expect(details.text()).toContain('Fixture browser')
     expect(details.text()).toContain('192.0.2.5')

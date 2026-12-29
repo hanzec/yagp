@@ -31,23 +31,17 @@ export function useInventoryList(loadPage) {
   return { items, total, loading, loadError, fetchData }
 }
 
-// Server-side filtering keeps edits separate from the filters applied to the current page.
-export function usePagedInventory(loadPage, emptyFilters) {
-  const page = ref(1)
-  const pageSize = ref(10)
+// Polling and pagination use the last submitted values, not edits still in the form.
+export function useInventoryFilters(emptyFilters, onApply) {
   const filters = reactive({ ...emptyFilters })
   const applied = reactive({ ...emptyFilters })
   const hasFilters = computed(() => Object.values(applied).some(Boolean))
-  const list = useInventoryList(() => loadPage({ page: page.value, pageSize: pageSize.value, ...applied }))
 
   function applyFilters() {
     for (const [key, value] of Object.entries(filters)) {
       applied[key] = typeof value === 'string' ? value.trim() : value
     }
-    list.items.value = []
-    list.total.value = 0
-    if (page.value === 1) list.fetchData()
-    else page.value = 1
+    onApply()
   }
 
   function clearFilters() {
@@ -55,17 +49,31 @@ export function usePagedInventory(loadPage, emptyFilters) {
     applyFilters()
   }
 
-  watch([page, pageSize], () => list.fetchData())
-  onMounted(list.fetchData)
-  return { ...list, page, pageSize, filters, hasFilters, applyFilters, clearFilters }
+  return { filters, applied, hasFilters, applyFilters, clearFilters }
 }
 
-export function useInventoryPolling(refresh) {
+export function usePagedInventory(loadPage, emptyFilters) {
+  const page = ref(1)
+  const pageSize = ref(10)
+  const search = useInventoryFilters(emptyFilters, () => {
+    list.items.value = []
+    list.total.value = 0
+    if (page.value === 1) list.fetchData()
+    else page.value = 1
+  })
+  const list = useInventoryList(() => loadPage({ page: page.value, pageSize: pageSize.value, ...search.applied }))
+
+  watch([page, pageSize], () => list.fetchData())
+  onMounted(list.fetchData)
+  return { ...list, ...search, page, pageSize }
+}
+
+export function useInventoryPolling(refresh, interval = 5000) {
   let timer
   onMounted(() => {
     timer = setInterval(() => {
       if (!document.hidden) refresh(true)
-    }, 5000)
+    }, interval)
   })
   onBeforeUnmount(() => clearInterval(timer))
 }

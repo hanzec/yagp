@@ -3,27 +3,25 @@
     <MetricStrip label="隧道统计" :items="tunnelMetrics" />
 
     <section class="ops-panel tunnel-panel" aria-labelledby="tunnel-inventory-title">
-      <InventoryToolbar filter-label="筛选隧道" @submit="handleSearch">
+      <InventoryToolbar filter-label="筛选隧道" @submit="applyFilters">
         <template #title>
           <h2 id="tunnel-inventory-title">隧道清单</h2>
         </template>
         <template #filters>
           <div class="inventory-toolbar-field">
             <label for="tunnel-keyword">隧道名称</label>
-            <el-input id="tunnel-keyword" v-model="searchKeyword" aria-label="隧道名称" :prefix-icon="Search" clearable placeholder="名称、ID 或节点" @clear="handleSearch" />
+            <el-input id="tunnel-keyword" v-model="filters.keyword" aria-label="隧道名称" :prefix-icon="Search" clearable placeholder="名称、ID 或节点" @clear="applyFilters" />
           </div>
           <div class="inventory-toolbar-field">
             <label for="tunnel-node">关联节点</label>
-            <el-select id="tunnel-node" v-model="searchNodeId" aria-label="关联节点" placeholder="全部节点" :loading="nodeOptionsLoading" clearable @change="handleSearch">
+            <el-select id="tunnel-node" v-model="filters.node_id" aria-label="关联节点" placeholder="全部节点" :loading="nodeOptionsLoading" clearable @change="applyFilters">
               <el-option v-for="node in nodeList" :key="node.id" :label="node.name" :value="node.id" />
             </el-select>
           </div>
           <div class="inventory-toolbar-field">
             <label for="inventory-status">运行状态</label>
-            <el-select id="inventory-status" v-model="searchStatus" aria-label="运行状态" placeholder="全部状态" clearable @change="handleSearch">
-              <el-option label="运行中" value="running" />
-              <el-option label="已停止" value="stopped" />
-              <el-option label="异常" value="error" />
+            <el-select id="inventory-status" v-model="filters.status" aria-label="运行状态" placeholder="全部状态" clearable @change="applyFilters">
+              <el-option v-for="(state, status) in forwardingStates" :key="status" :label="state.label" :value="status" />
             </el-select>
           </div>
           <el-button native-type="submit" :icon="Search">筛选</el-button>
@@ -48,9 +46,9 @@
       </div>
       <div v-else-if="!matchingTunnels.length && !loadError" class="inventory-state">
         <el-icon class="inventory-state-icon" aria-hidden="true"><Connection /></el-icon>
-        <p>{{ filtered ? '没有匹配的隧道' : '尚未建立隧道' }}</p>
-        <span class="ops-muted">{{ filtered ? '调整搜索条件后重试。' : '先在端点管理创建入口与出口，再在这里连接两个端点。' }}</span>
-        <el-button v-if="filtered" @click="clearFilters">清除筛选</el-button>
+        <p>{{ hasFilters ? '没有匹配的隧道' : '尚未建立隧道' }}</p>
+        <span class="ops-muted">{{ hasFilters ? '调整搜索条件后重试。' : '先在端点管理创建入口与出口，再在这里连接两个端点。' }}</span>
+        <el-button v-if="hasFilters" @click="clearFilters">清除筛选</el-button>
       </div>
       <div v-else-if="matchingTunnels.length" class="ops-table-scroll inventory-scroll" :aria-busy="loading">
         <table class="inventory-table" role="table" aria-labelledby="tunnel-inventory-title">
@@ -116,9 +114,7 @@
                 </template>
               </td>
               <td class="inventory-status" role="cell">
-                <span class="ops-status" :class="'is-' + (tunnelStates[tunnel.status]?.tone || 'muted')">
-                  {{ tunnelStates[tunnel.status]?.label || '未知' }}
-                </span>
+                <StatusBadge :state="forwardingStates[tunnel.status]" />
               </td>
               <td class="inventory-actions-cell" role="cell" @click.stop>
                 <div class="inventory-actions">
@@ -321,8 +317,10 @@
 </template>
 
 <script setup>
+import StatusBadge from '@/components/StatusBadge.vue'
+import { forwardingStates } from '@/utils/status'
 import { computed, nextTick, ref, reactive, watch, onMounted } from 'vue'
-import { loadAllPages, useInventoryPolling } from '@/utils/inventory-list'
+import { loadAllPages, useInventoryFilters, useInventoryPolling } from '@/utils/inventory-list'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { appliedRuleConfig, hasTunnelBindings, needsStop, tunnelExitConfig } from '@/utils/rule-state'
@@ -336,7 +334,7 @@ import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, targetStrategies } from '@/utils/target-policy'
-import { ArrowDown, Connection, Plus, Right, Search, VideoPause, VideoPlay, Warning } from '@element-plus/icons-vue'
+import { ArrowDown, Connection, Plus, Right, Search } from '@element-plus/icons-vue'
 import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import { createTunnel, updateTunnel, deleteTunnel, startTunnel, stopTunnel, testTunnel } from '@/api/tunnel'
@@ -348,23 +346,17 @@ import { nodeAddresses } from '@/utils/node-display'
 const router = useRouter()
 const openTunnelDetail = (id) => router.push({ name: 'TunnelDetail', params: { id } })
 
-const tunnelStates = {
-  running: { label: '运行中', icon: VideoPlay, tone: 'success' },
-  stopped: { label: '已停止', icon: VideoPause },
-  error: { label: '异常', icon: Warning, tone: 'danger' }
-}
 const { nodeList, nodeOptionsLoading, nodeOptionsError, fetchNodes } = useRoutingNodes()
 const entryList = ref([])
 const entryOptionsLoading = ref(false)
 const entryOptionsError = ref(false)
 const page = ref(1)
 const pageSize = ref(10)
-const searchKeyword = ref('')
-const searchNodeId = ref('')
-const searchStatus = ref('')
-const appliedFilters = ref({ keyword: '', node_id: '', status: '' })
+const { filters, applied, hasFilters, applyFilters, clearFilters } = useInventoryFilters({ keyword: '', node_id: '', status: '' }, () => {
+  page.value = 1
+  fetchData()
+})
 const { items: tunnelList, total: loadedTotal, loading, loadError, fetchData } = useTunnelInventory()
-const filtered = computed(() => Boolean(appliedFilters.value.keyword.trim() || appliedFilters.value.node_id || appliedFilters.value.status))
 const connectionCount = tunnel => connectionsOf(tunnel).length
 const connections = computed(() => tunnelList.value.flatMap(connectionsOf))
 const pathsByID = computed(() => Object.fromEntries(tunnelList.value.map(tunnel => [tunnel.id, tunnelPaths(tunnel)])))
@@ -373,8 +365,8 @@ const nodeName = (tunnel, role) => {
   return tunnel[role + '_node']?.name || nodeList.value.find(node => node.id === id)?.name || '节点 #' + id
 }
 const matchingTunnels = computed(() => {
-  const { keyword, node_id, status } = appliedFilters.value
-  const query = keyword.trim().toLocaleLowerCase()
+  const { keyword, node_id, status } = applied
+  const query = keyword.toLocaleLowerCase()
   return tunnelList.value.filter(tunnel => {
     const paths = pathsByID.value[tunnel.id]
     return (!node_id || paths.some(path => path.entry_node_id === node_id || path.exit_node_id === node_id)) &&
@@ -388,7 +380,7 @@ const pagedTunnels = computed(() => matchingTunnels.value.slice((page.value - 1)
 watch([total, pageSize], () => { page.value = Math.min(page.value, Math.max(1, Math.ceil((total.value || 0) / pageSize.value))) })
 const tunnelMetrics = computed(() => [
   { label: '隧道', value: total.value, icon: Connection },
-  ...Object.entries(tunnelStates).map(([status, state]) => ({
+  ...Object.entries(forwardingStates).map(([status, state]) => ({
     ...state,
     value: total.value === null ? null : matchingTunnels.value.filter(tunnel => tunnel.status === status).length
   }))
@@ -528,19 +520,6 @@ const fetchEntrances = async () => {
   } finally {
     entryOptionsLoading.value = false
   }
-}
-
-const handleSearch = () => {
-  appliedFilters.value = { keyword: searchKeyword.value, node_id: searchNodeId.value, status: searchStatus.value }
-  page.value = 1
-  fetchData()
-}
-
-const clearFilters = () => {
-  searchKeyword.value = ''
-  searchNodeId.value = ''
-  searchStatus.value = ''
-  handleSearch()
 }
 
 const openDialog = (row = null, tunnel = null) => {

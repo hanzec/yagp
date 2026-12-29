@@ -155,7 +155,7 @@
             <tr v-for="row in recentLogs" :key="row.id">
               <td class="ops-mono"><time :datetime="row.created_at">{{ formatTime(row.created_at) }}</time></td>
               <td>{{ row.username || '—' }}</td>
-              <td><span class="ops-status" :class="actionLabels[row.action]?.[1] || 'is-muted'">{{ actionLabels[row.action]?.[0] || row.action }}</span></td>
+              <td><StatusBadge :state="auditActions[row.action]" :fallback="row.action || '—'" /></td>
               <td class="overview-log-detail">{{ row.details || '—' }}</td>
             </tr>
           </tbody>
@@ -174,10 +174,13 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { auditActions } from '@/utils/status'
+import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, Connection, Cpu, DataAnalysis, Document, Monitor, Switch } from '@element-plus/icons-vue'
 import { getLogList } from '@/api/log'
 import { getDashboardStats } from '@/api/stats'
+import { useInventoryPolling } from '@/utils/inventory-list'
 import { formatBytes } from '@/utils/node-display'
 
 const stats = ref(null)
@@ -189,16 +192,7 @@ const logsLoading = ref(false)
 const logsError = ref(false)
 const previousTraffic = ref(null)
 const sampleSeconds = ref(0)
-let pollTimer
 
-const actionLabels = {
-  create: ['创建', 'is-success'],
-  update: ['更新', 'is-warning'],
-  delete: ['删除', 'is-danger'],
-  start: ['启动', 'is-success'],
-  stop: ['停止', 'is-muted'],
-  auto_upgrade: ['自动升级', 'is-muted']
-}
 const countFormat = new Intl.NumberFormat('zh-CN')
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', hour12: false })
 const formatCount = (value) => value == null ? '—' : countFormat.format(value)
@@ -286,13 +280,8 @@ function refreshOverview() {
   loadRecentLogs()
 }
 
-onMounted(() => {
-  refreshOverview()
-  pollTimer = window.setInterval(() => {
-    if (!document.hidden) refreshOverview()
-  }, 5000)
-})
-onBeforeUnmount(() => window.clearInterval(pollTimer))
+onMounted(refreshOverview)
+useInventoryPolling(refreshOverview)
 </script>
 
 <style scoped>

@@ -5,8 +5,10 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -402,22 +404,23 @@ func (s *RuleService) getByID(id uint) (*model.GostRule, error) {
 		}
 		return nil, err
 	}
-	if err := s.loadEntranceBinding(rule); err != nil {
+	if err := s.loadEntranceBindings(map[uint]*model.GostRule{rule.ID: rule}); err != nil {
 		return nil, err
 	}
 	return rule, nil
 }
 
-func (s *RuleService) loadEntranceBinding(rule *model.GostRule) error {
-	tunnels, err := s.ruleRepo.EntranceBindings([]uint{rule.ID})
+func (s *RuleService) loadEntranceBindings(byID map[uint]*model.GostRule) error {
+	tunnels, err := s.ruleRepo.EntranceBindings(slices.Collect(maps.Keys(byID)))
 	if err != nil {
 		return err
 	}
 	for _, tunnel := range tunnels {
-		if tunnel.EntryRuleID != nil && *tunnel.EntryRuleID == rule.ID {
-			setEntranceBinding(rule, tunnel.ID, "entry", tunnel.Status)
-		} else {
-			setEntranceBinding(rule, tunnel.ID, "exit", tunnel.Status)
+		if tunnel.EntryRuleID != nil {
+			setEntranceBinding(byID[*tunnel.EntryRuleID], tunnel.ID, "entry", tunnel.Status)
+		}
+		if tunnel.ExitRuleID != nil {
+			setEntranceBinding(byID[*tunnel.ExitRuleID], tunnel.ID, "exit", tunnel.Status)
 		}
 	}
 	return nil
@@ -437,14 +440,7 @@ func setEntranceBinding(rule *model.GostRule, tunnelID uint, role string, status
 // List 获取规则列表
 func (s *RuleService) List(req *dto.RuleListReq) ([]model.GostRule, int64, error) {
 	req.SetDefaults()
-
-	opt := &repository.QueryOption{
-		Pagination: &repository.Pagination{
-			Page:     req.Page,
-			PageSize: req.PageSize,
-		},
-		Conditions: make(map[string]any),
-	}
+	opt := repository.NewPageQuery(req.Page, req.PageSize)
 
 	if req.TunnelID > 0 {
 		opt.Conditions["tunnel_id = ?"] = req.TunnelID
@@ -456,32 +452,19 @@ func (s *RuleService) List(req *dto.RuleListReq) ([]model.GostRule, int64, error
 		opt.Conditions["status = ?"] = req.Status
 	}
 	if req.Keyword != "" {
-		opt.Conditions["name LIKE ?"] = []interface{}{
-			"%" + req.Keyword + "%",
-		}
+		opt.Conditions["name LIKE ?"] = "%" + req.Keyword + "%"
 	}
 
 	rules, total, err := s.ruleRepo.List(opt, req.NodeID)
 	if err != nil || len(rules) == 0 {
 		return rules, total, err
 	}
-	ids := make([]uint, 0, len(rules))
 	byID := make(map[uint]*model.GostRule, len(rules))
 	for i := range rules {
-		ids = append(ids, rules[i].ID)
 		byID[rules[i].ID] = &rules[i]
 	}
-	bindings, err := s.ruleRepo.EntranceBindings(ids)
-	if err != nil {
+	if err := s.loadEntranceBindings(byID); err != nil {
 		return nil, 0, err
-	}
-	for _, tunnel := range bindings {
-		if tunnel.EntryRuleID != nil {
-			setEntranceBinding(byID[*tunnel.EntryRuleID], tunnel.ID, "entry", tunnel.Status)
-		}
-		if tunnel.ExitRuleID != nil {
-			setEntranceBinding(byID[*tunnel.ExitRuleID], tunnel.ID, "exit", tunnel.Status)
-		}
 	}
 	if err := s.loadExitTraffic(byID); err != nil {
 		return nil, 0, err
@@ -565,7 +548,7 @@ func (s *RuleService) Start(id uint, username, ip, userAgent string) error {
 }
 
 func (s *RuleService) requireUnlinkedEntrance(rule *model.GostRule) error {
-	if err := s.loadEntranceBinding(rule); err != nil {
+	if err := s.loadEntranceBindings(map[uint]*model.GostRule{rule.ID: rule}); err != nil {
 		return err
 	}
 	if rule.LinkedTunnelID != nil {

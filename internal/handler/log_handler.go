@@ -22,16 +22,7 @@ func NewLogHandler(logService *service.LogService) *LogHandler {
 // List 获取日志列表
 func (h *LogHandler) List(c *gin.Context) {
 	var req dto.LogListReq
-	if err := c.ShouldBindQuery(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if rows, total, ok := loadPage(c, &req, h.logService.List); ok {
+		response.SuccessPage(c, rows, total, req.Page, req.PageSize)
 	}
-
-	logs, total, err := h.logService.List(&req)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessPage(c, logs, total, req.Page, req.PageSize)
 }

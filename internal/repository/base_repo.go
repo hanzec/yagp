@@ -40,43 +40,37 @@ type QueryOption struct {
 	Pagination *Pagination    // 分页
 }
 
+func NewPageQuery(page, pageSize int) *QueryOption {
+	return &QueryOption{
+		Conditions: make(map[string]any),
+		Pagination: &Pagination{Page: page, PageSize: pageSize},
+	}
+}
+
 func listPage[T any](db *gorm.DB, opt *QueryOption) ([]T, int64, error) {
-	db = ApplyConditions(db, opt)
+	if opt != nil {
+		for key, value := range opt.Conditions {
+			if args, ok := value.([]any); ok {
+				db = db.Where(key, args...)
+			} else {
+				db = db.Where(key, value)
+			}
+		}
+	}
 	var total int64
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
+	if opt != nil && opt.Pagination != nil {
+		p := opt.Pagination
+		db = db.Offset(p.GetOffset()).Limit(p.PageSize)
+	}
+	// Batch inserts can give rows on different pages the same creation time.
 	var rows []T
-	if err := ApplyPagination(db, opt).Order("created_at DESC").Find(&rows).Error; err != nil {
+	if err := db.Order("created_at DESC, id DESC").Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
 	return rows, total, nil
-}
-
-// ApplyConditions 应用查询条件(不包含分页)
-func ApplyConditions(db *gorm.DB, opt *QueryOption) *gorm.DB {
-	if opt == nil {
-		return db
-	}
-
-	for key, value := range opt.Conditions {
-		if slice, ok := value.([]any); ok {
-			db = db.Where(key, slice...)
-		} else {
-			db = db.Where(key, value)
-		}
-	}
-
-	return db
-}
-
-// ApplyPagination 应用分页
-func ApplyPagination(db *gorm.DB, opt *QueryOption) *gorm.DB {
-	if opt == nil || opt.Pagination == nil {
-		return db
-	}
-
-	return db.Offset(opt.Pagination.GetOffset()).Limit(opt.Pagination.PageSize)
 }
 
 // UpdateField 更新单个字段

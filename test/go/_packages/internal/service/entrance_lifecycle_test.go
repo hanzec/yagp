@@ -27,6 +27,14 @@ func TestEntranceBindingAppearsInDetailsAndFilteredLists(t *testing.T) {
 			t.Fatalf("rule %d binding = (%v, %q), want tunnel %d (%s)", rule.ID, rule.LinkedTunnelID, rule.TunnelRole, tunnel.ID, role)
 		}
 	}
+	page, total, err := rules.List(&dto.RuleListReq{})
+	requireServiceError(t, err, nil)
+	if len(page) != 2 || total != 2 {
+		t.Fatalf("expected both endpoints in one page, got %d of %d", len(page), total)
+	}
+	assertBinding(&page[0], "exit")
+	assertBinding(&page[1], "entry")
+
 	for _, endpoint := range []struct {
 		rule model.GostRule
 		role string
@@ -36,7 +44,7 @@ func TestEntranceBindingAppearsInDetailsAndFilteredLists(t *testing.T) {
 		requireServiceError(t, err, nil)
 		assertBinding(detail, endpoint.role)
 
-		filtered, total, err := rules.List(&dto.RuleListReq{NodeID: *endpoint.rule.NodeID, PageSize: 1})
+		filtered, total, err := rules.List(&dto.RuleListReq{NodeID: *endpoint.rule.NodeID, PageQuery: dto.PageQuery{PageSize: 1}})
 		requireServiceError(t, err, nil)
 		if total != 1 || len(filtered) != 1 || filtered[0].ID != id {
 			t.Fatalf("filtered list = %+v, total %d", filtered, total)
@@ -51,7 +59,7 @@ func TestEntranceBindingAppearsInDetailsAndFilteredLists(t *testing.T) {
 	}
 
 	requireServiceError(t, db.Migrator().DropTable(&model.GostTunnel{}), nil)
-	_, err := rules.GetByID(first.ID)
+	_, err = rules.GetByID(first.ID)
 	requireMissingTableError(t, err, "tunnels")
 	_, _, err = rules.List(&dto.RuleListReq{})
 	requireMissingTableError(t, err, "tunnels")

@@ -21,9 +21,7 @@
           <div class="inventory-toolbar-field">
             <label for="rule-status">运行状态</label>
             <el-select id="rule-status" v-model="filters.status" aria-label="运行状态" placeholder="所有状态" clearable>
-              <el-option label="运行中" value="running" />
-              <el-option label="已停止" value="stopped" />
-              <el-option label="异常" value="error" />
+              <el-option v-for="(state, status) in forwardingStates" :key="status" :label="state.label" :value="status" />
             </el-select>
           </div>
           <el-button text @click="clearFilters">重置</el-button>
@@ -108,9 +106,7 @@
                 </span>
               </td>
               <td role="cell" data-label="状态">
-                <span class="ops-status" :class="statusClass[row.status] || 'is-muted'">
-                  {{ statusText[row.status] || row.status || '未知' }}
-                </span>
+                <StatusBadge :state="forwardingStates[row.status]" :fallback="row.status || '未知'" />
               </td>
               <td class="rule-actions-cell" role="cell" data-label="操作">
                 <div class="rule-row-actions">
@@ -263,6 +259,8 @@
 </template>
 
 <script setup>
+import StatusBadge from '@/components/StatusBadge.vue'
+import { forwardingStates } from '@/utils/status'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { hasTunnelBindings, needsStop } from '@/utils/rule-state'
@@ -277,7 +275,7 @@ import { formatBytes } from '@/utils/node-display'
 import { confirmPanelAction } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, targetRoutingFields, targetRoutingPayload } from '@/utils/target-policy'
-import { ArrowDown, CircleCheck, Plus, Search, Switch, VideoPause, Warning } from '@element-plus/icons-vue'
+import { ArrowDown, CircleCheck, Plus, Search, Switch } from '@element-plus/icons-vue'
 import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import { useRoutingNodes } from '@/utils/routing-nodes'
@@ -293,8 +291,6 @@ const connectEndpoints = computed(() => Object.fromEntries(ruleList.value.map(ru
   rule.id, mappedConnectEndpoint(rule.node, rule.listen_ip, rule.listen_port)
 ])))
 
-const statusClass = { running: 'is-success', stopped: 'is-muted', error: 'is-danger' }
-const statusText = { running: '运行中', stopped: '已停止', error: '异常' }
 const pendingRuleIds = reactive(new Set())
 const listenerChecks = reactive(new Map())
 const listenerReasons = {
@@ -308,9 +304,10 @@ const summary = computed(() => {
   const count = status => unavailable ? null : ruleList.value.filter(rule => rule.status === status).length
   return [
     { label: '匹配端点', value: unavailable ? null : total.value, detail: '所有匹配页', icon: Switch },
-    { label: '本页运行中', value: count('running'), icon: CircleCheck, tone: 'success' },
-    { label: '本页已停止', value: count('stopped'), icon: VideoPause },
-    { label: '本页异常', value: count('error'), icon: Warning, tone: 'danger' }
+    ...Object.entries(forwardingStates).map(([status, state]) => ({
+      ...state, label: '本页' + state.label, value: count(status),
+      icon: status === 'running' ? CircleCheck : state.icon
+    }))
   ]
 })
 

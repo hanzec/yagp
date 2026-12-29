@@ -25,15 +25,13 @@
         <div class="audit-filter">
           <label for="audit-action">操作类型</label>
           <el-select id="audit-action" v-model="filters.action" aria-label="操作类型" placeholder="所有操作" clearable>
-            <el-option v-for="(label, value) in actionLabels" :key="value" :label="label" :value="value" />
+            <el-option v-for="(action, value) in auditActions" :key="value" :label="action.label" :value="value" />
           </el-select>
         </div>
         <div class="audit-filter">
           <label for="audit-resource">资源类型</label>
           <el-select id="audit-resource" v-model="filters.resource_type" aria-label="资源类型" placeholder="所有资源" clearable>
-            <el-option label="节点" value="node" />
-            <el-option label="端点" value="rule" />
-            <el-option label="隧道" value="tunnel" />
+            <el-option v-for="(label, value) in resourceLabels" :key="value" :label="label" :value="value" />
           </el-select>
         </div>
         <div class="audit-filter-actions">
@@ -86,9 +84,7 @@
                 <span class="audit-secondary ops-mono">{{ row.ip_address || '—' }}</span>
               </td>
               <td role="cell" data-label="操作">
-                <span class="ops-status" :class="actionClass[row.action] || 'is-muted'">
-                  {{ actionLabels[row.action] || row.action || '—' }}
-                </span>
+                <StatusBadge :state="auditActions[row.action]" :fallback="row.action || '—'" />
               </td>
               <td role="cell" data-label="资源">
                 {{ resourceLabel(row.resource_type) }}
@@ -131,9 +127,7 @@
           <div>
             <dt>操作类型</dt>
             <dd>
-              <span class="ops-status" :class="actionClass[selectedRecord.action] || 'is-muted'">
-                {{ actionLabels[selectedRecord.action] || selectedRecord.action || '—' }}
-              </span>
+              <StatusBadge :state="auditActions[selectedRecord.action]" :fallback="selectedRecord.action || '—'" />
             </dd>
           </div>
           <div>
@@ -165,6 +159,8 @@
 </template>
 
 <script setup>
+import StatusBadge from '@/components/StatusBadge.vue'
+import { auditActions } from '@/utils/status'
 import PanelDialog from '@/components/PanelDialog.vue'
 import { computed, ref } from 'vue'
 import { usePagedInventory } from '@/utils/inventory-list'
@@ -179,8 +175,6 @@ const {
   page, pageSize, filters, hasFilters, applyFilters, clearFilters
 } = usePagedInventory(getLogList, { username: '', action: '', resource_type: '' })
 
-const actionLabels = { create: '创建', update: '更新', delete: '删除', start: '启动', stop: '停止', auto_upgrade: '自动升级' }
-const actionClass = { create: 'is-success', update: 'is-warning', delete: 'is-danger', start: 'is-success', stop: 'is-muted', auto_upgrade: 'is-muted' }
 const resourceLabels = { node: '节点', rule: '端点', tunnel: '隧道' }
 const resourceLabel = type => resourceLabels[type] || type || '—'
 const formatDate = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '—'

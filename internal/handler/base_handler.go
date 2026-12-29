@@ -48,3 +48,16 @@ func runResourceAction(c *gin.Context, resource, message string, action func(uin
 	}
 	response.SuccessWithMessage(c, message, nil)
 }
+
+func loadPage[Req, Row any](c *gin.Context, req *Req, list func(*Req) ([]Row, int64, error)) ([]Row, int64, bool) {
+	if err := c.ShouldBindQuery(req); err != nil {
+		response.BadRequest(c, err.Error())
+		return nil, 0, false
+	}
+	rows, total, err := list(req)
+	if err != nil {
+		response.HandleError(c, err)
+		return nil, 0, false
+	}
+	return rows, total, true
+}

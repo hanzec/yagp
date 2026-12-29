@@ -112,21 +112,31 @@ describe('node inventory', () => {
     expect(api.getNodeList).toHaveBeenCalledTimes(3)
   })
 
-  it('polls with applied filters while keyword and tag edits remain drafts', async () => {
+  it('polls with trimmed applied filters while keyword and tag edits remain drafts', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const view = open()
     await flushPromises()
-    await view.get('#node-keyword').setValue('first keyword')
-    await view.get('#node-tag-filter').setValue('first tag')
+    const keyword = view.get('#node-keyword')
+    const tag = view.get('#node-tag-filter')
+    const form = view.get('form[aria-label="筛选节点"]')
+    await keyword.setValue('  first keyword  ')
+    await tag.setValue('first tag')
     await vi.advanceTimersByTimeAsync(5000)
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', status: '', tag: '' })
 
-    await view.get('form[aria-label="筛选节点"]').trigger('submit')
+    await form.trigger('submit')
     await flushPromises()
-    await view.get('#node-keyword').setValue('next keyword draft')
-    await view.get('#node-tag-filter').setValue('next tag draft')
+    await keyword.setValue('next keyword draft')
+    await tag.setValue('next tag draft')
     await vi.advanceTimersByTimeAsync(5000)
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: 'first keyword', status: '', tag: 'first tag' })
+
+    await keyword.setValue('   ')
+    await tag.setValue('')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', status: '', tag: '' })
+    expect(view.get('#node-link-7').text()).toBe(primary.name)
   })
 
   it('pauses list and detail polling while the page is hidden and resumes when visible', async () => {

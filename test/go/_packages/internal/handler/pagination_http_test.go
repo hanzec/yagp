@@ -8,6 +8,64 @@ import (
 	"yagp/internal/model"
 )
 
+func TestHTTPListPagination(t *testing.T) {
+	f := newHandlerHTTPFixture(t)
+	f.registerNodes()
+	f.registerForwarding()
+	f.registerSettings()
+
+	// Batch creation can put many rows on the same timestamp across a page boundary.
+	created := time.Unix(100, 0)
+	nodes := make([]model.GostNode, 22)
+	for i := range nodes {
+		nodes[i] = model.GostNode{Name: fmt.Sprintf("node-%d", i), CreatedAt: created}
+	}
+	mustSucceed(t, f.db.Create(&nodes).Error)
+	var tunnels []model.GostTunnel
+	var rules []model.GostRule
+	var logs []model.OperationLog
+	for _, exit := range nodes[1:] {
+		tunnels = append(tunnels, model.GostTunnel{Name: exit.Name, CreatedAt: created, EntryNodeID: nodes[0].ID, ExitNodeID: exit.ID})
+		rules = append(rules, model.GostRule{Name: exit.Name, CreatedAt: created, NodeID: &exit.ID, ListenPort: 8080})
+		logs = append(logs, model.OperationLog{CreatedAt: created, Action: model.ActionCreate, ResourceType: model.ResourceTypeNode, ResourceID: exit.ID})
+	}
+	mustSucceed(t, f.db.Create(&tunnels).Error)
+	f.migrateTunnelGroups(t)
+	mustSucceed(t, f.db.Create(&rules).Error)
+	mustSucceed(t, f.db.Create(&logs).Error)
+
+	for _, tc := range []struct {
+		path        string
+		size, total int
+	}{
+		{"/nodes", 10, len(nodes)},
+		{"/logs", 20, len(logs)},
+		{"/tunnels", 10, len(tunnels)},
+		{"/rules", 10, len(rules)},
+	} {
+		t.Run(tc.path[1:], func(t *testing.T) {
+			check := func(query string, page, size, count int) {
+				t.Helper()
+				got := handlerData[handlerPage[struct{ ID int }]](t, f.request(t, "GET", tc.path+query, "", 200))
+				if got.Page != page || got.PageSize != size || got.Total != int64(tc.total) || len(got.List) != count {
+					t.Fatalf("%s%s: page=%d size=%d total=%d rows=%d", tc.path, query, got.Page, got.PageSize, got.Total, len(got.List))
+				}
+				for i, row := range got.List {
+					if want := tc.total - (page-1)*size - i; row.ID != want {
+						t.Fatalf("%s%s: row %d has ID %d, want %d for equal timestamps", tc.path, query, i, row.ID, want)
+					}
+				}
+			}
+			check("", 1, tc.size, tc.size)
+			check("?page=0&pageSize=0", 1, tc.size, tc.size)
+			check("?page=2&pageSize=15", 2, 15, tc.total-15)
+			for _, query := range []string{"?page=invalid", "?page=-1", "?pageSize=invalid", "?pageSize=-1", "?pageSize=101"} {
+				f.request(t, "GET", tc.path+query, "", 400)
+			}
+		})
+	}
+}
+
 func TestRuleListEnforcesItsAdvertisedPageSize(t *testing.T) {
 	f := newHandlerHTTPFixture(t)
 	f.registerForwarding()
@@ -18,17 +76,10 @@ func TestRuleListEnforcesItsAdvertisedPageSize(t *testing.T) {
 	if err := f.db.Create(&rules).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, query := range []string{"pageSize=101", "pageSize=1000", "pageSize=-1", "pageSize=invalid", "page=-1"} {
-		f.request(t, "GET", "/rules?"+query, "", 400)
-	}
 	first := handlerData[handlerPage[model.GostRule]](t, f.request(t, "GET", "/rules?pageSize=100", "", 200))
 	second := handlerData[handlerPage[model.GostRule]](t, f.request(t, "GET", "/rules?pageSize=100&page=2", "", 200))
 	if first.Total != 101 || first.PageSize != 100 || len(first.List) != 100 || second.PageSize != 100 || second.Page != 2 || len(second.List) != 1 || second.List[0].ID != rules[0].ID {
 		t.Fatalf("page contract: first length=%d size=%d total=%d; second=%+v", len(first.List), first.PageSize, first.Total, second)
-	}
-	defaults := handlerData[handlerPage[model.GostRule]](t, f.request(t, "GET", "/rules", "", 200))
-	if defaults.Page != 1 || defaults.PageSize != 10 || defaults.Total != 101 || len(defaults.List) != 10 {
-		t.Fatalf("default page metadata does not describe its rows: %+v", defaults)
 	}
 	last := handlerData[handlerPage[model.GostRule]](t, f.request(t, "GET", "/rules?pageSize=1&page=101", "", 200))
 	if last.Page != 101 || last.PageSize != 1 || last.Total != 101 || len(last.List) != 1 || last.List[0].ID != rules[0].ID {

@@ -35,24 +35,24 @@
     <MetricStrip v-if="!detailId" label="节点统计" :items="nodeMetrics" />
 
     <section v-if="!detailId" ref="inventoryPanel" class="ops-panel inventory-panel" aria-labelledby="node-inventory-title">
-      <InventoryToolbar filter-label="筛选节点" @submit="handleSearch">
+      <InventoryToolbar filter-label="筛选节点" @submit="applyFilters">
         <template #title>
           <h2 id="node-inventory-title" tabindex="-1">节点清单</h2>
         </template>
         <template #filters>
           <div class="inventory-toolbar-field">
             <label for="node-keyword">节点名称</label>
-            <el-input id="node-keyword" v-model="searchKeyword" aria-label="节点名称" :prefix-icon="Search" clearable placeholder="搜索名称" @clear="handleSearch" />
+            <el-input id="node-keyword" v-model="filters.keyword" aria-label="节点名称" :prefix-icon="Search" clearable placeholder="搜索名称" @clear="applyFilters" />
           </div>
           <div class="inventory-toolbar-field">
             <label for="node-status-filter">健康状态</label>
-            <el-select id="node-status-filter" v-model="searchStatus" aria-label="健康状态" placeholder="全部状态" clearable @change="handleSearch">
+            <el-select id="node-status-filter" v-model="filters.status" aria-label="健康状态" placeholder="全部状态" clearable @change="applyFilters">
               <el-option v-for="(state, status) in nodeStates" :key="status" :label="state.label" :value="status" />
             </el-select>
           </div>
           <div class="inventory-toolbar-field">
             <label for="node-tag-filter">节点标签</label>
-            <el-input id="node-tag-filter" v-model.trim="searchTag" clearable placeholder="按标签筛选" @clear="handleSearch" />
+            <el-input id="node-tag-filter" v-model.trim="filters.tag" clearable placeholder="按标签筛选" @clear="applyFilters" />
           </div>
           <el-button native-type="submit">筛选</el-button>
         </template>
@@ -72,9 +72,9 @@
       </div>
       <div v-else-if="!nodeList.length && !loadError" class="inventory-state">
         <el-icon class="inventory-state-icon" aria-hidden="true"><Monitor /></el-icon>
-        <p>{{ filtered ? '没有匹配的节点' : '尚未添加节点' }}</p>
-        <span class="ops-muted">{{ filtered ? '调整筛选条件后重试。' : '先登记一个 Gost 实例，再生成安装命令。' }}</span>
-        <el-button v-if="filtered" @click="clearFilters">清除筛选</el-button>
+        <p>{{ hasFilters ? '没有匹配的节点' : '尚未添加节点' }}</p>
+        <span class="ops-muted">{{ hasFilters ? '调整筛选条件后重试。' : '先登记一个 Gost 实例，再生成安装命令。' }}</span>
+        <el-button v-if="hasFilters" @click="clearFilters">清除筛选</el-button>
       </div>
       <div v-else-if="nodeList.length" class="ops-table-scroll inventory-scroll" :aria-busy="loading">
         <table class="inventory-table" role="table" aria-labelledby="node-inventory-title">
@@ -124,9 +124,7 @@
               <td role="cell">
                 <span class="inventory-cell-label" aria-hidden="true">状态</span>
                 <div class="inventory-node-statuses">
-                  <span class="ops-status" :class="'is-' + (nodeStates[nodeHealthStatus(node)]?.tone || 'muted')">
-                    {{ nodeStates[nodeHealthStatus(node)]?.label || '未知' }}
-                  </span>
+                  <StatusBadge :state="nodeStates[nodeHealthStatus(node)]" />
                   <span v-if="node.auto_upgrade_failed" class="ops-status is-danger">自动升级失败</span>
                 </div>
               </td>
@@ -156,7 +154,7 @@
         :total="total"
         label="节点"
         separate-size
-        @size-change="handleSearch"
+        @size-change="applyFilters"
         @current-change="fetchData()"
       >
         共 {{ total }} 个节点
@@ -271,11 +269,12 @@
 </template>
 
 <script setup>
+import StatusBadge from '@/components/StatusBadge.vue'
 import { ref, reactive, computed, defineAsyncComponent, nextTick, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, Monitor, Plus, Search } from '@element-plus/icons-vue'
-import { useInventoryList, useInventoryPolling } from '@/utils/inventory-list'
+import { useInventoryList, useInventoryFilters, useInventoryPolling } from '@/utils/inventory-list'
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
 import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
@@ -320,14 +319,13 @@ const detailError = ref(false)
 
 const page = ref(1)
 const pageSize = ref(10)
-const searchKeyword = ref('')
-const searchStatus = ref('')
-const searchTag = ref('')
-const appliedFilters = ref({ keyword: '', status: '', tag: '' })
+const { filters, applied, hasFilters, applyFilters, clearFilters } = useInventoryFilters({ keyword: '', status: '', tag: '' }, () => {
+  page.value = 1
+  fetchData()
+})
 const { items: nodeList, total, loading, loadError, fetchData } = useInventoryList(() =>
-  getNodeList({ page: page.value, pageSize: pageSize.value, ...appliedFilters.value })
+  getNodeList({ page: page.value, pageSize: pageSize.value, ...applied })
 )
-const filtered = computed(() => Boolean(appliedFilters.value.keyword.trim() || appliedFilters.value.status || appliedFilters.value.tag))
 const nodeMetrics = computed(() => [
   { label: '筛选结果', value: total.value, detail: '全部匹配节点', icon: Monitor },
   ...Object.entries(nodeStates).map(([status, state]) => ({
@@ -561,19 +559,6 @@ const closeOnlineInstall = (message) => {
 watch([installDialogVisible, () => installNode.value?.status], ([visible, status]) => {
   if (visible && status === 'online') closeOnlineInstall()
 })
-
-const handleSearch = () => {
-  appliedFilters.value = { keyword: searchKeyword.value, status: searchStatus.value, tag: searchTag.value }
-  page.value = 1
-  fetchData()
-}
-
-const clearFilters = () => {
-  searchKeyword.value = ''
-  searchStatus.value = ''
-  searchTag.value = ''
-  handleSearch()
-}
 
 const openDialog = (row = null) => {
   editingNode.value = row

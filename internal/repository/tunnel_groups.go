@@ -82,15 +82,7 @@ func (r *TunnelRepository) whereGroupID(query *gorm.DB, id uint, acceptConnectio
 }
 
 func (r *TunnelRepository) ListGroups(opt *QueryOption) ([]model.TunnelGroup, int64, error) {
-	query := ApplyConditions(r.groupQuery(), opt)
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-	var groups []model.TunnelGroup
-	err := preloadTunnelConnections(ApplyPagination(query, opt)).
-		Order("tunnel_groups.created_at DESC, tunnel_groups.id DESC").Find(&groups).Error
-	return groups, total, err
+	return listPage[model.TunnelGroup](preloadTunnelConnections(r.groupQuery()), opt)
 }
 
 func preloadTunnelConnections(query *gorm.DB) *gorm.DB {

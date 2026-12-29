@@ -42,21 +42,15 @@ type NodeRegistrationToken struct {
 
 // NodeListReq 节点列表请求
 type NodeListReq struct {
-	Page     int    `form:"page" binding:"omitempty,min=1"`             // 页码
-	PageSize int    `form:"pageSize" binding:"omitempty,min=1,max=100"` // 每页数量
-	Status   string `form:"status"`                                     // 状态筛选
-	Keyword  string `form:"keyword"`                                    // 关键词搜索
-	Tag      string `form:"tag"`                                        // 标签筛选
+	PageQuery
+	Status  string `form:"status"`  // 状态筛选
+	Keyword string `form:"keyword"` // 关键词搜索
+	Tag     string `form:"tag"`     // 标签筛选
 }
 
 // SetDefaults 设置默认值
 func (r *NodeListReq) SetDefaults() {
-	if r.Page == 0 {
-		r.Page = 1
-	}
-	if r.PageSize == 0 {
-		r.PageSize = 10
-	}
+	r.PageQuery.SetDefaults()
 	r.Tag = strings.TrimSpace(r.Tag)
 }
 

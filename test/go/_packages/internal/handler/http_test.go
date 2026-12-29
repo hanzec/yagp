@@ -321,7 +321,6 @@ func TestHTTPRejectsMalformedParameters(t *testing.T) {
 		{"/nodes", "节点"}, {"/rules", "规则"}, {"/tunnels", "隧道"},
 	} {
 		resource := tc.resource
-		f.request(t, "GET", resource+"?page=-1", "", 400)
 		f.request(t, "POST", resource, "{", 400)
 		f.request(t, "GET", resource+"/invalid", "", 400)
 		f.request(t, "PUT", resource+"/invalid", "{}", 400)
@@ -340,7 +339,6 @@ func TestHTTPRejectsMalformedParameters(t *testing.T) {
 	}
 	f.request(t, "GET", "/nodes/invalid/config", "", 400)
 	f.request(t, "POST", "/nodes/0/registration-token", "", 400)
-	f.request(t, "GET", "/logs?pageSize=101", "", 400)
 }
 
 func TestHTTPReportsUnavailableDatabase(t *testing.T) {

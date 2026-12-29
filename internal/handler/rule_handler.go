@@ -93,18 +93,9 @@ func (h *RuleHandler) GetByID(c *gin.Context) {
 // List 获取规则列表
 func (h *RuleHandler) List(c *gin.Context) {
 	var req dto.RuleListReq
-	if err := c.ShouldBindQuery(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if rows, total, ok := loadPage(c, &req, h.ruleService.List); ok {
+		response.SuccessPage(c, rows, total, req.Page, req.PageSize)
 	}
-
-	rules, total, err := h.ruleService.List(&req)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessPage(c, rules, total, req.Page, req.PageSize)
 }
 
 // Start 启动规则

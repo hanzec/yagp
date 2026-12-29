@@ -73,23 +73,20 @@ func (s *TunnelService) GetGroup(id uint) (*TunnelGroupView, error) {
 
 func (s *TunnelService) ListGroups(req *dto.TunnelListReq) ([]*TunnelGroupView, int64, error) {
 	req.SetDefaults()
-	conditions := make(map[string]any)
+	opt := repository.NewPageQuery(req.Page, req.PageSize)
 	if req.NodeID > 0 {
 		connections := s.tunnelRepo.DB.Model(&model.GostTunnel{}).Select("group_id").
 			Where("entry_node_id = ? OR exit_node_id = ?", req.NodeID, req.NodeID)
-		conditions["tunnel_groups.id IN (?)"] = connections
+		opt.Conditions["tunnel_groups.id IN (?)"] = connections
 	}
 	if req.Status != "" {
-		conditions["state.status = ?"] = req.Status
+		opt.Conditions["state.status = ?"] = req.Status
 	}
 	if keyword := strings.TrimSpace(req.Keyword); keyword != "" {
 		like := "%" + keyword + "%"
-		conditions["tunnel_groups.name LIKE ? OR tunnel_groups.remark LIKE ?"] = []any{like, like}
+		opt.Conditions["tunnel_groups.name LIKE ? OR tunnel_groups.remark LIKE ?"] = []any{like, like}
 	}
-	groups, total, err := s.tunnelRepo.ListGroups(&repository.QueryOption{
-		Conditions: conditions,
-		Pagination: &repository.Pagination{Page: req.Page, PageSize: req.PageSize},
-	})
+	groups, total, err := s.tunnelRepo.ListGroups(opt)
 	if err != nil {
 		return nil, 0, err
 	}

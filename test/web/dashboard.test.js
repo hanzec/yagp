@@ -105,7 +105,7 @@ describe('Dashboard overview', () => {
     expect(Date.parse(page.get('.runtime-list time').attributes('datetime'))).not.toBeNaN()
     const entries = page.findAll('.overview-activity tbody tr')
     expect(entries[0].text()).toContain('alice')
-    expect(entries[0].text()).toContain('创建')
+    expect(entries[0].get('.ops-status.is-success').text()).toBe('创建')
     expect(entries[0].text()).toContain('Added a node')
     expect(entries[0].get('time').attributes('datetime')).toBe(logs[0].created_at)
     expect(entries[1].findAll('td').map((item) => item.text())).toEqual(['—', '—', 'custom', '—'])

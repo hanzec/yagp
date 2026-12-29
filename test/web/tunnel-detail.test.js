@@ -35,6 +35,10 @@ const empty = {
   points: metrics.points.map(point => ({ timestamp: point.timestamp, attempts: 0 }))
 }
 
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
@@ -58,6 +62,29 @@ async function mountDetail(id = 7) {
 }
 
 describe('Tunnel detail monitoring', () => {
+  it('polls visible details and metrics every minute and stops after a 404', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const wrapper = await mountDetail()
+    const advance = async (milliseconds, requests) => {
+      await vi.advanceTimersByTimeAsync(milliseconds)
+      expect(getTunnel).toHaveBeenCalledTimes(requests)
+      expect(getTunnelMetrics).toHaveBeenCalledTimes(requests)
+    }
+
+    await advance(59_999, 1)
+    await advance(1, 2)
+    hidden.mockReturnValue(true)
+    await advance(120_000, 2)
+
+    hidden.mockReturnValue(false)
+    getTunnel.mockRejectedValueOnce({ response: { status: 404 } })
+    await advance(60_000, 3)
+    expect(wrapper.get('[role="alert"]').text()).toContain('该隧道不存在')
+    expect(wrapper.find('.tunnel-overview').exists()).toBe(false)
+    await advance(120_000, 3)
+  })
+
   it('shows topology, nullable readings and the result of the latest attempt separately', async () => {
     const wrapper = await mountDetail()
     expect(getTunnelMetrics).toHaveBeenCalledWith('7', '24h', expect.any(AbortSignal))

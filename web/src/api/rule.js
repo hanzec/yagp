@@ -12,16 +12,6 @@ export function getRuleList(params) {
 }
 
 /**
- * 获取规则详情
- */
-export function getRule(id) {
-    return request({
-        url: `/rules/${id}`,
-        method: 'get'
-    })
-}
-
-/**
  * 创建规则
  */
 export function createRule(data) {

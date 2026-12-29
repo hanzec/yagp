@@ -122,18 +122,9 @@ func (h *TunnelHandler) Metrics(c *gin.Context) {
 // List 获取隧道列表
 func (h *TunnelHandler) List(c *gin.Context) {
 	var req dto.TunnelListReq
-	if err := c.ShouldBindQuery(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if rows, total, ok := loadPage(c, &req, h.tunnelService.ListGroups); ok {
+		response.SuccessPage(c, rows, total, req.Page, req.PageSize)
 	}
-
-	tunnels, total, err := h.tunnelService.ListGroups(&req)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.SuccessPage(c, tunnels, total, req.Page, req.PageSize)
 }
 
 // Start 启动隧道
