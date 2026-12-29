@@ -35,10 +35,15 @@ import (
 
 func testSQLite(t *testing.T) *gorm.DB {
 	t.Helper()
+	return testSQLiteAt(t, filepath.Join(t.TempDir(), "test.db"))
+}
+
+func testSQLiteAt(t *testing.T, path string) *gorm.DB {
+	t.Helper()
 	if err := logger.Init(&logger.Config{Level: "error"}); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{Database: config.DatabaseConfig{Type: " SQLITE ", Path: filepath.Join(t.TempDir(), "test.db")}}
+	cfg := &config.Config{Database: config.DatabaseConfig{Type: " SQLITE ", Path: path}}
 	db, err := initDatabase(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -51,11 +56,8 @@ func testSQLite(t *testing.T) *gorm.DB {
 	return db
 }
 
-func TestServerMigratesAndSeedsSettingsOnce(t *testing.T) {
+func TestServerMigratesPanelTables(t *testing.T) {
 	db := testSQLite(t)
-	if err := initSystemConfig(db); err == nil {
-		t.Fatal("settings initialization before migration unexpectedly succeeded")
-	}
 	if err := autoMigrate(db); err != nil {
 		t.Fatal(err)
 	}
@@ -69,22 +71,6 @@ func TestServerMigratesAndSeedsSettingsOnce(t *testing.T) {
 	}
 	if db.Migrator().HasTable("gost_allowlists") {
 		t.Error("created the legacy global allowlist table on a fresh database")
-	}
-	if err := initSystemConfig(db); err != nil {
-		t.Fatal(err)
-	}
-	var settings model.SystemConfig
-	if err := db.First(&settings, 1).Error; err != nil || settings.SiteTitle != "yagp" || settings.BackupRetentionCount != 7 {
-		t.Fatalf("seeded settings = %+v, %v", settings, err)
-	}
-	if err := db.Model(&settings).Update("site_title", "Custom").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := initSystemConfig(db); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.First(&settings, 1).Error; err != nil || settings.SiteTitle != "Custom" {
-		t.Fatalf("existing settings changed: %+v, %v", settings, err)
 	}
 	sqlDB, _ := db.DB()
 	if err := sqlDB.Close(); err != nil {

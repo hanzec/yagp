@@ -3,10 +3,10 @@ import request from '@/utils/request'
 const silent = { silentError: true }
 const rulesetWriteOptions = { ...silent, timeout: 25000 }
 
-export const getSystemConfig = () => request.get('/system/config')
+export const getSystemConfig = () => request.get('/system/config', silent)
 export const getPublicSystemConfig = () => request.get('/system/public-config')
-export const updateSystemConfig = data => request.put('/system/config', data)
-export const sendTestEmail = data => request.post('/system/email/test', data)
+export const updateSystemConfig = data => request.put('/system/config', data, silent)
+export const sendTestEmail = data => request.post('/system/email/test', data, silent)
 export const sendTestBark = data => request.post('/system/bark/test', data, silent)
 export const backupSystem = () => request.post('/system/backup', undefined, { timeout: 0 })
 

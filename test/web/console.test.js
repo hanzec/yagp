@@ -239,9 +239,9 @@ describe('branding and summary components', () => {
     expect(wrapper.get('.console-footer').text()).toContain(branding.copyright)
     expect(localStorage.getItem('copyright')).toBe(branding.copyright)
 
-    adapter.mockImplementationOnce(config => Promise.resolve(reply(config, { ...branding, copyright: '' })))
-    await store.fetchSystemConfig()
+    store.applyBranding({ siteTitle: branding.siteTitle, logoUrl: branding.logoUrl, copyright: '' })
     await flushPromises()
+    expect(store.version).toBe(branding.version)
     expect(store.copyright).toBe('')
     expect(localStorage.getItem('copyright')).toBeNull()
     expect(wrapper.get('.console-footer').text()).not.toContain(branding.copyright)

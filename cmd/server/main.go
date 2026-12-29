@@ -100,7 +100,7 @@ func main() {
 	logger.Info("数据库迁移完成")
 
 	// 初始化系统配置
-	if err = initSystemConfig(db); err != nil {
+	if _, err = repository.NewSystemConfigRepository(db).Get("id"); err != nil {
 		logger.Fatalf("初始化系统配置失败: %v", err)
 	}
 
@@ -243,34 +243,6 @@ func migrateTunnelAllowlists(db *gorm.DB) error {
 	legacySelection := db.Table(legacyTable).Select("node_ids").Where("id = ?", 1)
 	return db.Model(&model.GostTunnel{}).Where("allowlist_node_ids IS NULL").
 		UpdateColumn("allowlist_node_ids", gorm.Expr("COALESCE((?), ?)", legacySelection, "[]")).Error
-}
-
-// initSystemConfig 初始化系统配置
-func initSystemConfig(db *gorm.DB) error {
-	const upstreamURL = "https://github.com/code-gopher/gostPanel"
-
-	var count int64
-	if err := db.Model(&model.SystemConfig{}).Count(&count).Error; err != nil {
-		return err
-	}
-
-	if count != 0 {
-		return nil
-	}
-
-	sysConfig := &model.SystemConfig{
-		SiteTitle:            "yagp",
-		Copyright:            upstreamURL,
-		LogRetentionDays:     7,
-		LogLevel:             "info",
-		AutoBackup:           false,
-		BackupRetentionCount: 7,
-	}
-	if err := db.Create(sysConfig).Error; err != nil {
-		return err
-	}
-	logger.Info("初始化默认系统配置完成")
-	return nil
 }
 
 func startGeoIP(ctx context.Context, path, downloadURL string) *geoip.Database {

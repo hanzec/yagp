@@ -454,17 +454,25 @@ func TestSystemConfigRepositoryInitializesAndUpdatesSingleton(t *testing.T) {
 		t.Fatal("config initialization hid write failure")
 	}
 	mustPersist(t, db.Exec("DROP TRIGGER fail_default_config").Error)
+	_, err := configs.Get("id")
+	mustPersist(t, err)
 	first, err := configs.Get()
 	mustPersist(t, err)
-	if first.ID != 1 || first.SiteTitle != "yagp" || first.LogRetentionDays != 7 {
+	if first.ID != 1 || first.SiteTitle != "yagp" || first.Copyright != "https://github.com/code-gopher/gostPanel" ||
+		first.LogLevel != "info" || first.LogRetentionDays != 7 || first.BackupRetentionCount != 7 {
 		t.Fatalf("default system configuration: %+v", first)
 	}
-	first.ID, first.SiteTitle, first.LogRetentionDays = 7, "Relays", 30
+	first.ID, first.SiteTitle, first.LogRetentionDays, first.Copyright = 7, "Relays", 30, ""
 	mustPersist(t, configs.Update(first))
 	current, err := configs.Get()
 	mustPersist(t, err)
-	if current.ID != 1 || current.SiteTitle != "Relays" || current.LogRetentionDays != 30 {
+	if current.ID != 1 || current.SiteTitle != "Relays" || current.LogRetentionDays != 30 || current.Copyright != "" {
 		t.Fatalf("updated system configuration: %+v", current)
+	}
+	title, err := configs.Get("site_title")
+	mustPersist(t, err)
+	if title.SiteTitle != current.SiteTitle || title.LogRetentionDays != 0 {
+		t.Fatal("partial settings query did not restrict the selected columns")
 	}
 	mustPersist(t, db.Migrator().DropTable(&model.SystemConfig{}))
 	if _, err := configs.Get(); err == nil {

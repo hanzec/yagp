@@ -17,7 +17,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const backupTimeLayout = "20060102_150405"
+const (
+	backupDir        = "backups"
+	backupTimeLayout = "20060102_150405"
+)
 
 // Older snapshots have whole-second timestamps. CreateTemp adds the decimal
 // suffix on current snapshots to avoid collisions at the same nanosecond.
@@ -57,7 +60,7 @@ func (s *BackupService) Run(ctx context.Context) {
 
 // processAutoBackup 执行自动备份逻辑
 func (s *BackupService) processAutoBackup(ctx context.Context) {
-	cfg, err := repository.NewSystemConfigRepository(s.db.WithContext(ctx)).Get()
+	cfg, err := repository.NewSystemConfigRepository(s.db.WithContext(ctx)).Get("auto_backup", "backup_retention_count")
 	if err != nil {
 		logger.Errorf("自动备份检查失败: 获取系统配置错误: %v", err)
 		return
@@ -67,16 +70,9 @@ func (s *BackupService) processAutoBackup(ctx context.Context) {
 		return
 	}
 
-	backupDir := "backups"
-	// 确保目录存在
-	if err = os.MkdirAll(backupDir, 0755); err != nil {
-		logger.Errorf("自动备份失败: 无法创建目录: %v", err)
-		return
-	}
-
 	today := "gost_panel_" + time.Now().Format("20060102") + "_"
 	stems, err := publishedBackupStems(backupDir)
-	if err != nil {
+	if err != nil && !os.IsNotExist(err) {
 		logger.Errorf("自动备份失败: 读取目录错误: %v", err)
 		return
 	}
@@ -86,27 +82,40 @@ func (s *BackupService) processAutoBackup(ctx context.Context) {
 		}
 	}
 
-	// 执行备份
-	logger.Infof("开始执行自动备份...")
-	if err := s.CreateBackup(ctx); err != nil && ctx.Err() == nil {
-		logger.Errorf("自动备份执行失败: %v", err)
+	logger.Info("开始执行自动备份...")
+	if err := s.publishBackup(ctx); err != nil {
+		if ctx.Err() == nil {
+			logger.Errorf("自动备份执行失败: %v", err)
+		}
+		return
 	}
+	cleanOldBackups(ctx, backupDir, cfg.BackupRetentionCount)
 }
 
 // CreateBackup 创建备份
 func (s *BackupService) CreateBackup(ctx context.Context) error {
+	if err := s.publishBackup(ctx); err != nil {
+		return err
+	}
+	// 手动备份已发布，读取保留策略失败只跳过清理。
+	cfg, err := repository.NewSystemConfigRepository(s.db.WithContext(ctx)).Get("backup_retention_count")
+	if err != nil {
+		logger.Errorf("获取系统配置失败: %v", err)
+		return nil
+	}
+	cleanOldBackups(ctx, backupDir, cfg.BackupRetentionCount)
+	return nil
+}
+
+func (s *BackupService) publishBackup(ctx context.Context) error {
 	if !s.Supported() {
 		return errors.ErrBackupUnsupported
 	}
 
-	// 获取数据库路径
-	dbPath := config.Get().Database.Path
-	if dbPath == "" {
+	if config.Get().Database.Path == "" {
 		return errors.ErrDBPathNotConfigured
 	}
 
-	// 确保备份目录存在
-	backupDir := "backups"
 	if err := os.MkdirAll(backupDir, 0755); err != nil {
 		return errors.ErrBackupDirCreateFailed
 	}
@@ -139,10 +148,6 @@ func (s *BackupService) CreateBackup(ctx context.Context) error {
 	}
 
 	logger.Infof("数据库备份成功: %s", targetPath)
-
-	// 清理旧备份
-	s.cleanOldBackups(ctx, backupDir)
-
 	return nil
 }
 
@@ -174,19 +179,12 @@ func publishedBackupStems(backupDir string) ([]string, error) {
 	return stems, nil
 }
 
-// cleanOldBackups 清理旧备份
-func (s *BackupService) cleanOldBackups(ctx context.Context, backupDir string) {
-	cfg, err := repository.NewSystemConfigRepository(s.db.WithContext(ctx)).Get()
-	if err != nil {
-		logger.Errorf("获取系统配置失败: %v", err)
+func cleanOldBackups(ctx context.Context, backupDir string, retentionCount int) {
+	if retentionCount <= 0 || ctx.Err() != nil {
 		return
 	}
 
-	retentionCount := cfg.BackupRetentionCount
-	if retentionCount <= 0 {
-		return
-	}
-
+	// 发布后再扫描，计入 VACUUM 期间完成的其他备份。
 	stems, err := publishedBackupStems(backupDir)
 	if err != nil {
 		logger.Errorf("读取备份目录失败: %v", err)

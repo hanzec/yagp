@@ -107,12 +107,7 @@ func TestBackupUsesWALSnapshotAndUniquePublishedFiles(t *testing.T) {
 
 func TestBackupRetentionOrdersLegacyAndFractionalSnapshots(t *testing.T) {
 	dir := t.TempDir()
-	backup := NewBackupService(newServiceTestDB(t))
-	repo := repository.NewSystemConfigRepository(backup.db)
-	settings, err := repo.Get()
-	requireServiceError(t, err, nil)
-	settings.BackupRetentionCount = 1
-	requireServiceError(t, repo.Update(settings), nil)
+	requireServiceError(t, logger.Init(&logger.Config{Level: "error"}), nil)
 
 	older := filepath.Join(dir, "gost_panel_20250131_120000.db")
 	newer := filepath.Join(dir, "gost_panel_20250131_120000.000000001-17.db")
@@ -121,7 +116,13 @@ func TestBackupRetentionOrdersLegacyAndFractionalSnapshots(t *testing.T) {
 		requireServiceError(t, os.WriteFile(name, []byte("snapshot"), 0o600), nil)
 	}
 
-	backup.cleanOldBackups(t.Context(), dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cleanOldBackups(ctx, dir, 1)
+	if _, err := os.Stat(older); err != nil {
+		t.Fatalf("canceled cleanup removed the older snapshot: %v", err)
+	}
+	cleanOldBackups(t.Context(), dir, 1)
 	if _, err := os.Stat(older); !os.IsNotExist(err) {
 		t.Fatalf("older legacy snapshot was retained: %v", err)
 	}
@@ -129,6 +130,37 @@ func TestBackupRetentionOrdersLegacyAndFractionalSnapshots(t *testing.T) {
 		if _, err := os.Stat(name); err != nil {
 			t.Fatalf("missing file %s: %v", name, err)
 		}
+	}
+}
+
+func TestAutomaticBackupReadsSettingsOnce(t *testing.T) {
+	t.Chdir(t.TempDir())
+	loadServiceConfig(t, "database:\n  path: live.db\n")
+	db := newServiceTestDB(t)
+	saveServiceFixtures(t, db, &model.SystemConfig{ID: 1, AutoBackup: true, BackupRetentionCount: 1})
+	reads := 0
+	requireServiceError(t, db.Callback().Query().After("gorm:query").Register("test:count_backup_settings", func(*gorm.DB) { reads++ }), nil)
+	NewBackupService(db).processAutoBackup(t.Context())
+	files, err := filepath.Glob("backups/gost_panel_*.db")
+	requireServiceError(t, err, nil)
+	if reads != 1 || len(files) != 1 {
+		t.Fatalf("automatic backup issued %d reads and published %v, want one read and one snapshot", reads, files)
+	}
+}
+
+func TestManualBackupPublishesWithoutRetentionSettings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	loadServiceConfig(t, "database:\n  path: live.db\n")
+	db := newServiceTestDB(t)
+	backup := NewBackupService(db)
+	saveServiceFixtures(t, db, &model.SystemConfig{ID: 1, BackupRetentionCount: 1})
+	requireServiceError(t, backup.CreateBackup(t.Context()), nil)
+	requireServiceError(t, db.Migrator().DropTable(&model.SystemConfig{}), nil)
+	requireServiceError(t, backup.CreateBackup(t.Context()), nil)
+	files, err := filepath.Glob("backups/gost_panel_*.db")
+	requireServiceError(t, err, nil)
+	if len(files) != 2 {
+		t.Fatalf("manual backup lost the previous or new snapshot after settings read failed: %v", files)
 	}
 }
 

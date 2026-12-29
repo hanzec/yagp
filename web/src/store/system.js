@@ -10,61 +10,48 @@ function logoOverride(url) {
     return url === previousDefaultLogoUrl ? '' : (url || '')
 }
 
+function cacheBranding(key, value) {
+    try {
+        if (value) localStorage.setItem(key, value)
+        else localStorage.removeItem(key)
+    } catch {
+        // A failed cache write must not interrupt a successful settings update.
+    }
+}
+
 export const useSystemStore = defineStore('system', () => {
-    // State
     const siteTitle = ref(localStorage.getItem('siteTitle') || defaultSiteTitle)
     const logoUrl = ref(logoOverride(localStorage.getItem('logoUrl')))
     const copyright = ref(localStorage.getItem('copyright') || '')
     const version = ref('')
+    document.title = siteTitle.value
 
-    // Actions
+    function applyBranding(config) {
+        if (config.siteTitle !== undefined) {
+            siteTitle.value = config.siteTitle || defaultSiteTitle
+            document.title = siteTitle.value
+            cacheBranding('siteTitle', config.siteTitle)
+        }
+
+        logoUrl.value = logoOverride(config.logoUrl)
+        cacheBranding('logoUrl', logoUrl.value)
+
+        if (config.copyright !== undefined) {
+            copyright.value = config.copyright || ''
+            cacheBranding('copyright', copyright.value)
+        }
+    }
+
     async function fetchSystemConfig() {
         try {
-            const res = await getPublicSystemConfig()
-            if (res.data) {
-                const config = res.data
-                version.value = config.version || ''
-
-                // Update state
-                if (config.siteTitle !== undefined) {
-                    siteTitle.value = config.siteTitle || defaultSiteTitle
-                    document.title = siteTitle.value
-                    if (config.siteTitle) {
-                        localStorage.setItem('siteTitle', config.siteTitle)
-                    } else {
-                        localStorage.removeItem('siteTitle')
-                    }
-                }
-
-                logoUrl.value = logoOverride(config.logoUrl)
-                if (logoUrl.value) {
-                    localStorage.setItem('logoUrl', logoUrl.value)
-                } else {
-                    localStorage.removeItem('logoUrl')
-                }
-
-                if (config.copyright !== undefined) {
-                    copyright.value = config.copyright || ''
-                    if (copyright.value) {
-                        localStorage.setItem('copyright', copyright.value)
-                    } else {
-                        localStorage.removeItem('copyright')
-                    }
-                }
-            }
+            const { data } = await getPublicSystemConfig()
+            if (!data) return
+            version.value = data.version || ''
+            applyBranding(data)
         } catch (error) {
             console.error('获取系统配置失败:', error)
         }
     }
 
-    // Initialize document title from storage immediately
-    document.title = siteTitle.value
-
-    return {
-        siteTitle,
-        logoUrl,
-        copyright,
-        version,
-        fetchSystemConfig
-    }
+    return { siteTitle, logoUrl, copyright, version, applyBranding, fetchSystemConfig }
 })

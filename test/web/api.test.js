@@ -71,10 +71,10 @@ describe('panel API contracts', () => {
     ['start tunnel', () => tunnel.startTunnel(42), 'post', '/tunnels/42/start', { timeout: 0 }],
     ['stop tunnel', () => tunnel.stopTunnel(42), 'post', '/tunnels/42/stop'],
     ['test tunnel', () => tunnel.testTunnel(42), 'post', '/tunnels/42/test', { timeout: 15000, ...silent }],
-    ['settings', system.getSystemConfig, 'get', '/system/config'],
+    ['settings', system.getSystemConfig, 'get', '/system/config', silent],
     ['public settings', system.getPublicSystemConfig, 'get', '/system/public-config'],
-    ['update settings', () => system.updateSystemConfig(body), 'put', '/system/config', { data: body }],
-    ['test email', () => system.sendTestEmail(body), 'post', '/system/email/test', { data: body }],
+    ['update settings', () => system.updateSystemConfig(body), 'put', '/system/config', { ...silent, data: body }],
+    ['test email', () => system.sendTestEmail(body), 'post', '/system/email/test', { ...silent, data: body }],
     ['test Bark', () => system.sendTestBark(body), 'post', '/system/bark/test', { ...silent, data: body }],
     ['backup', system.backupSystem, 'post', '/system/backup', { timeout: 0 }],
     ['ruleset', system.getGostRuleset, 'get', '/system/gost-ruleset', silent],
@@ -130,12 +130,12 @@ describe('panel request errors', () => {
     expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith(message)
   })
 
-  it('shows the SMTP authentication error from a test email request', async () => {
+  it('passes SMTP authentication errors to the form without redirecting or duplicating the alert', async () => {
     adapter.mockImplementation(config => Promise.reject(new AxiosError('SMTP failure', undefined, config, undefined, {
       status: 401, data: { code: 10405, message: 'SMTP认证失败' }
     })))
-    await expect(system.sendTestEmail({})).rejects.toThrow('SMTP failure')
-    expect(ElMessage.error).toHaveBeenCalledExactlyOnceWith('SMTP认证失败')
+    await expect(system.sendTestEmail({})).rejects.toMatchObject({ response: { data: { message: 'SMTP认证失败' } } })
+    expect(ElMessage.error).not.toHaveBeenCalled()
   })
 
   it('rejects business errors, preserving the message and handling an absent message', async () => {

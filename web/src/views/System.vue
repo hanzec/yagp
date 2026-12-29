@@ -10,13 +10,13 @@
       <el-skeleton :rows="5" animated />
     </div>
     <div v-else-if="loadError" class="ops-panel settings-state settings-feedback" role="alert">
-      <div><strong>无法加载系统设置</strong><p>请重新获取当前配置后再编辑。</p></div>
+      <div><strong>无法加载系统设置</strong><p>{{ loadError }}</p></div>
       <el-button @click="loadSettings">重试</el-button>
     </div>
 
     <template v-else-if="ready">
       <div v-if="saveError" class="ops-panel settings-state settings-feedback" role="alert">
-        <div><strong>设置保存失败</strong><p>输入内容仍在表单中，可以再次保存。</p></div>
+        <div><strong>设置保存失败</strong><p>{{ saveError }}</p></div>
       </div>
 
       <div class="settings-layout">
@@ -190,7 +190,7 @@
         <el-form-item label="收件人邮箱" prop="toEmail">
           <el-input v-model.trim="testEmailForm.toEmail" type="email" placeholder="admin@example.com" />
         </el-form-item>
-        <p v-if="testEmailError" class="settings-inline-error" role="alert">发送失败，请核对 SMTP 连接和发件人配置。</p>
+        <p v-if="testEmailError" class="settings-inline-error" role="alert">{{ testEmailError }}</p>
       </el-form>
       <template #footer>
         <el-button @click="testEmailVisible = false">取消</el-button>
@@ -217,8 +217,8 @@ const activeTab = ref('config')
 const legacyRulesetOpened = ref(false)
 const loading = ref(true)
 const saving = ref(false)
-const loadError = ref(false)
-const saveError = ref(false)
+const loadError = ref('')
+const saveError = ref('')
 const backupSupported = ref(false)
 const backupRunning = ref(false)
 const backupRetentionInput = ref(null)
@@ -227,7 +227,7 @@ const barkServerInput = ref(null)
 const barkKeyInput = ref(null)
 const testEmailVisible = ref(false)
 const testEmailSending = ref(false)
-const testEmailError = ref(false)
+const testEmailError = ref('')
 const testEmailFormRef = ref()
 const barkDeviceKeyVisible = ref(false)
 const testBarkSending = ref(false)
@@ -279,7 +279,7 @@ const context = computed(() => {
 
 async function loadSettings() {
   loading.value = true
-  loadError.value = false
+  loadError.value = ''
   try {
     const { data } = await getSystemConfig()
     Object.assign(configForm, data.config)
@@ -288,8 +288,8 @@ async function loadSettings() {
     Object.assign(backupForm, { autoBackup: data.backup.autoBackup, retentionCount: data.backup.retentionCount })
     savedLogSettings = data.log
     backupSupported.value = data.backup.supported
-  } catch {
-    loadError.value = true
+  } catch (error) {
+    loadError.value = error.response?.data?.message || '请重新获取当前配置后再编辑。'
   } finally {
     loading.value = false
   }
@@ -300,7 +300,6 @@ async function saveSettings() {
   if (backupSupported.value && backupForm.retentionCount == null) {
     activeTab.value = 'backup'
     backupRetentionError.value = '请填写备份保留份数'
-    ElMessage.warning('请填写备份保留份数')
     await nextTick()
     backupRetentionInput.value?.focus()
     return
@@ -312,22 +311,24 @@ async function saveSettings() {
   }
 
   saving.value = true
-  saveError.value = false
+  saveError.value = ''
+  const config = { ...configForm }
   try {
     await updateSystemConfig({
-      config: { ...configForm },
+      config,
       email: { ...emailForm, port: emailForm.port ?? 0 },
       bark: { ...barkForm },
       log: savedLogSettings,
       backup: { ...backupForm }
     })
-    await systemStore.fetchSystemConfig()
-    ElMessage.success('设置已保存')
-  } catch {
-    saveError.value = true
+  } catch (error) {
+    saveError.value = error.response?.data?.message || '输入内容仍在表单中，可以再次保存。'
+    return
   } finally {
     saving.value = false
   }
+  systemStore.applyBranding(config)
+  ElMessage.success('设置已保存')
 }
 
 function openTestEmail() {
@@ -336,20 +337,20 @@ function openTestEmail() {
     return
   }
   testEmailForm.toEmail = emailForm.fromEmail
-  testEmailError.value = false
+  testEmailError.value = ''
   testEmailVisible.value = true
 }
 
 async function confirmTestEmail() {
   if (testEmailSending.value || !await validatePanelForm(testEmailFormRef.value)) return
   testEmailSending.value = true
-  testEmailError.value = false
+  testEmailError.value = ''
   try {
     await sendTestEmail({ ...emailForm, toEmail: testEmailForm.toEmail })
     testEmailVisible.value = false
     ElMessage.success('测试邮件已发送')
-  } catch {
-    testEmailError.value = true
+  } catch (error) {
+    testEmailError.value = error.response?.data?.message || '发送失败，请核对 SMTP 连接和发件人配置。'
   } finally {
     testEmailSending.value = false
   }

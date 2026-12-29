@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { ElMessage, ElMessageBox, ElOption, ElSelect } from 'element-plus'
+import { ElInput, ElMessage, ElMessageBox, ElOption, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -95,7 +95,6 @@ beforeEach(() => {
   })
   localStorage.clear()
   api.getSystemConfig.mockResolvedValue({ data: settings })
-  api.getPublicSystemConfig.mockResolvedValue({ data: settings.config })
   api.updateSystemConfig.mockResolvedValue({ data: {} })
   getRoutingNodes.mockResolvedValue(nodes)
   api.getGostRuleset.mockResolvedValue({ data: {} })
@@ -131,7 +130,6 @@ describe('System settings', () => {
     await field(wrapper, '站点标题').setValue('Updated Console')
     await field(wrapper, 'Logo 地址').setValue('  https://example.test/new.svg  ')
     expect(wrapper.get('aside').text()).toContain('Updated Console')
-    api.getPublicSystemConfig.mockResolvedValue({ data: { ...settings.config, siteTitle: 'Updated Console' } })
 
     const saving = deferred()
     api.updateSystemConfig.mockReturnValueOnce(saving.promise)
@@ -144,10 +142,36 @@ describe('System settings', () => {
       log: settings.log,
       backup: { autoBackup: true, retentionCount: 8 }
     })
-    saving.resolve({ data: {} })
+    expect(document.title).toBe('yagp')
+    expect(localStorage.getItem('siteTitle')).toBeNull()
+    wrapper.getComponent(ElInput).vm.$emit('update:modelValue', 'Later draft')
+    saving.resolve({ data: null })
     await flushPromises()
+    expect(api.getPublicSystemConfig).not.toHaveBeenCalled()
     expect(ElMessage.success).toHaveBeenCalledWith('设置已保存')
+    expect(field(wrapper, '站点标题').element.value).toBe('Later draft')
     expect(document.title).toBe('Updated Console')
+    expect(localStorage.getItem('siteTitle')).toBe('Updated Console')
+    expect(localStorage.getItem('logoUrl')).toBe('https://example.test/new.svg')
+    expect(localStorage.getItem('copyright')).toBe(settings.config.copyright)
+  })
+
+  it('shows saved branding even if the browser cannot cache it', async () => {
+    const wrapper = mountPage(System)
+    await flushPromises()
+    const cache = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Storage full', 'QuotaExceededError')
+    })
+    try {
+      await button(wrapper, '保存设置').trigger('click')
+      await flushPromises()
+      expect(cache).toHaveBeenCalledWith('siteTitle', settings.config.siteTitle)
+      expect(document.title).toBe(settings.config.siteTitle)
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(ElMessage.success).toHaveBeenCalledWith('设置已保存')
+    } finally {
+      cache.mockRestore()
+    }
   })
 
   it('validates backup retention and keeps entered settings after a failed save', async () => {
@@ -165,17 +189,20 @@ describe('System settings', () => {
     await retention.trigger('change')
     await selectTab(wrapper, '面板品牌')
     await button(wrapper, '保存设置').trigger('click')
-    expect(ElMessage.warning).toHaveBeenCalledWith('请填写备份保留份数')
+    expect(ElMessage.warning).not.toHaveBeenCalled()
     expect(wrapper.get('[aria-selected="true"]').text()).toContain('数据库备份')
     await flushPromises()
+    await vi.waitFor(() => expect(wrapper.get('.backup-fields [role="alert"]').text()).toBe('请填写备份保留份数'))
     expect(document.activeElement).toBe(retention.element)
     expect(api.updateSystemConfig).not.toHaveBeenCalled()
 
     await retention.setValue('12')
     await retention.trigger('change')
+    await vi.waitFor(() => expect(wrapper.find('.backup-fields [role="alert"]').exists()).toBe(false))
     await button(wrapper, '保存设置').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('设置保存失败')
+    expect(localStorage.getItem('logoUrl')).toBeNull()
     expect(retention.element.value).toBe('12')
     await button(wrapper, '保存设置').trigger('click')
     await flushPromises()
@@ -233,9 +260,9 @@ describe('System settings', () => {
       fromEmail: 'sender@example.test',
       toEmail: 'admin@example.test'
     })
-    sending.reject(new Error('SMTP unavailable'))
+    sending.reject({ response: { data: { message: '发送失败: SMTP认证失败' } } })
     await flushPromises()
-    expect(wrapper.get('#settings-test-email [role="alert"]').text()).toContain('发送失败')
+    expect(wrapper.get('#settings-test-email [role="alert"]').text()).toBe('发送失败: SMTP认证失败')
     await wrapper.get('#settings-test-email').trigger('submit')
     await flushPromises()
     expect(ElMessage.success).toHaveBeenCalledWith('测试邮件已发送')
