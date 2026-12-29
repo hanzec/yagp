@@ -39,25 +39,18 @@ func (r *RuleRepository) Update(rule *model.GostRule) error {
 			First(&current, rule.ID).Error; err != nil {
 			return err
 		}
-		if current.NodeID != nil && (rule.NodeID == nil || *rule.NodeID != *current.NodeID) && current.RelayTraffic.ServiceCreatedAt > 0 {
-			history := model.ExitRelayHistory{
-				RuleID: rule.ID, NodeID: *current.NodeID,
-				InputBytes: current.RelayTraffic.InputBytes, OutputBytes: current.RelayTraffic.OutputBytes,
-			}
-			if err := tx.Create(&history).Error; err != nil {
-				return err
-			}
-			// A listener on the destination starts with a new counter checkpoint.
-			if err := tx.Model(rule).UpdateColumns(map[string]any{
-				"relay_counter_id": "", "relay_input_bytes": 0, "relay_output_bytes": 0,
-				"relay_last_input_bytes": 0, "relay_last_output_bytes": 0, "relay_service_created_at": 0,
-			}).Error; err != nil {
-				return err
-			}
-		}
-		return tx.Model(rule).Select("NodeID", "Name", "Role", "Protocol", "ListenIP", "ListenPort", "ProtocolOptions",
+		fields := []string{"NodeID", "Name", "Role", "Protocol", "ListenIP", "ListenPort", "ProtocolOptions",
 			"Targets", "UseClashRuleset", "UseOriginalTarget", "RulesetIDs", "ManualDomains", "Strategy", "EnableTLS",
-			"Remark", "AppliedEndpoint", "UpdatedAt").Updates(rule).Error
+			"Remark", "AppliedEndpoint", "UpdatedAt"}
+		if current.NodeID != nil && (rule.NodeID == nil || *rule.NodeID != *current.NodeID) && current.RelayTraffic.ServiceCreatedAt > 0 {
+			if err := archiveExitTraffic(tx, rule.ID, *current.NodeID, current.RelayTraffic); err != nil {
+				return err
+			}
+			rule.RelayTraffic, rule.RelayCounterID = model.RelayTraffic{}, ""
+			fields = append(fields, "RelayCounterID")
+			fields = append(fields, relayTrafficColumns...)
+		}
+		return tx.Model(rule).Select(fields).Updates(rule).Error
 	})
 }
 

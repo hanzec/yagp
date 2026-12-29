@@ -207,7 +207,7 @@ func TestEndpointTunnelRetainsLinkForRetryIfNodeCannotSave(t *testing.T) {
 	if len(rows) != 1 || rows[0].Status != model.TunnelStatusError {
 		t.Fatalf("failed save should retain one retryable link, got %v", rows)
 	}
-	if entryRemote.service(fmt.Sprintf("rule-%d", entryRule.ID)).Name != "" || exitRemote.service(relayServiceName(rows[0].ID)).Name != "" {
+	if entryRemote.service(fmt.Sprintf("rule-%d", entryRule.ID)).Name != "" || exitRemote.service(model.RelayServiceName(rows[0].ID)).Name != "" {
 		t.Fatal("failed save should remove the live service on both endpoints")
 	}
 	_, err = svc.UpdateGroup(rows[0].ID, &dto.UpdateTunnelReq{Name: "retry", EntryRuleID: entryRule.ID, ExitRuleID: exitRule.ID}, testAdmin, testIP, testAgent)
@@ -256,7 +256,7 @@ func TestEndpointTunnelRetriesEntranceCleanupAfterFailedFirstSave(t *testing.T) 
 			if tunnel.EntryRule.ServiceID != serviceID || tunnel.EntryRule.Status != model.RuleStatusError || entryRemote.service(serviceID).Name == "" {
 				t.Fatalf("live entrance identity was lost: %+v", tunnel.EntryRule)
 			}
-			if entryRemote.chain(tunnelChainName(tunnel.ID)).Name == "" || exitRemote.service(relayServiceName(tunnel.ID)).Name == "" {
+			if entryRemote.chain(tunnelChainName(tunnel.ID)).Name == "" || exitRemote.service(model.RelayServiceName(tunnel.ID)).Name == "" {
 				t.Fatal("failed entrance rollback must retain its chain and relay")
 			}
 			if action == "start" {
@@ -281,7 +281,7 @@ func TestEndpointTunnelRetriesEntranceCleanupAfterFailedFirstSave(t *testing.T) 
 				}
 				requireServiceError(t, svc.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 			}
-			if entryRemote.service(serviceID).Name != "" || entryRemote.chain(tunnelChainName(tunnel.ID)).Name != "" || exitRemote.service(relayServiceName(tunnel.ID)).Name != "" {
+			if entryRemote.service(serviceID).Name != "" || entryRemote.chain(tunnelChainName(tunnel.ID)).Name != "" || exitRemote.service(model.RelayServiceName(tunnel.ID)).Name != "" {
 				t.Fatal("retry left a live entrance, chain or relay behind")
 			}
 		})

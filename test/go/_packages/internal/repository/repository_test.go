@@ -184,7 +184,9 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	_, err = tunnels.AddGroupConnection(&other, nil)
 	mustPersist(t, err)
 	tunnel.Remark = "persisted"
-	mustPersist(t, tunnels.Update(&tunnel, false))
+	group, err := tunnels.FindGroup(tunnel.GroupID, false)
+	mustPersist(t, err)
+	mustPersist(t, tunnels.SaveGroup(group, &tunnel, false, nil))
 	mustPersist(t, tunnels.UpdateFields(&tunnel, tunnel.ID, map[string]any{
 		"service_id": "relay-service", "chain_id": "relay-chain", "status": model.TunnelStatusRunning,
 	}))

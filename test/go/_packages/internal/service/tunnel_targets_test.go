@@ -60,7 +60,7 @@ func TestTunnelOwnsTargetsAndCanReverseEndpointRoles(t *testing.T) {
 	if forward.Forwarder.Nodes[0].Addr != "new-one.test:8443" || forward.Forwarder.Selector.Strategy != "rand" {
 		t.Fatalf("restarted reverse tunnel did not use updated targets: %+v", forward.Forwarder)
 	}
-	if firstRemote.service(relayServiceName(tunnel.ID)).Addr != ":18001" {
+	if firstRemote.service(model.RelayServiceName(tunnel.ID)).Addr != ":18001" {
 		t.Fatal("previous source endpoint could not serve as the destination")
 	}
 	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
@@ -186,7 +186,7 @@ func TestLegacyTunnelValidatesClashSourceWhenStarting(t *testing.T) {
 	f := newTransparentTestTunnel(t)
 	requireServiceError(t, f.db.Model(&f.source).Update("listen_ip", "").Error, nil)
 	requireServiceError(t, f.start(), bizerrors.ErrRuleClashInvalid)
-	if f.entryNode.service(entranceServiceName(f.source.ID)).Name != "" || f.exitNode.service(relayServiceName(f.tunnel.ID)).Name != "" {
+	if f.entryNode.service(entranceServiceName(f.source.ID)).Name != "" || f.exitNode.service(model.RelayServiceName(f.tunnel.ID)).Name != "" {
 		t.Fatal("invalid legacy target configuration provisioned node services")
 	}
 }

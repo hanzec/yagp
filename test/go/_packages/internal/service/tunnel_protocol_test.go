@@ -83,7 +83,7 @@ func TestEndpointTunnelUpdatesTransportIndependentlyOfEndpoints(t *testing.T) {
 		t.Fatalf("omitting transport while replacing an endpoint lost the saved transport: %+v", stored)
 	}
 	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	if exitRemote.service(relayServiceName(tunnel.ID)).Listener.Type != "tls" ||
+	if exitRemote.service(model.RelayServiceName(tunnel.ID)).Listener.Type != "tls" ||
 		entryRemote.chain(tunnelChainName(tunnel.ID)).Hops[0].Nodes[0].Dialer.Type != "tls" {
 		t.Fatal("restarting with a new endpoint did not retain the saved transport")
 	}

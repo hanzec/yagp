@@ -20,11 +20,17 @@ func NewTunnelRepository(db *gorm.DB) *TunnelRepository {
 	}
 }
 
-// Update 只更新隧道可编辑的配置。
-func (r *TunnelRepository) Update(tunnel *model.GostTunnel, updateAllowlist bool) error {
+func (r *TunnelRepository) updateConnection(previous, tunnel *model.GostTunnel, updateAllowlist bool) error {
 	fields := []string{"name", "entry_node_id", "exit_node_id", "entry_rule_id", "exit_rule_id", "protocol", "protocol_options", "relay_port", "targets", "use_clash_ruleset", "use_original_target", "ruleset_ids", "manual_domains", "strategy", "remark", "updated_at"}
 	if updateAllowlist {
 		fields = append(fields, "allowlist_node_ids", "auto_allowlist")
+	}
+	if changedExitWithHistory(previous, tunnel) {
+		if err := r.archiveConnectionTraffic(previous); err != nil {
+			return err
+		}
+		tunnel.RelayTraffic = model.RelayTraffic{}
+		fields = append(fields, relayTrafficColumns...)
 	}
 	return r.DB.Model(tunnel).Select(fields).Updates(tunnel).Error
 }

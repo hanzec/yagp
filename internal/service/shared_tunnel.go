@@ -51,7 +51,7 @@ func (s *GostAllowlistService) writeSharedRelayPolicy(client *gost.Client, name 
 		ids := relaySourceIDs(tunnel)
 		addresses := nodes.addresses(ids, tunnel.AutoAllowlist)
 		user := nodegrpc.RelayAuthUser{
-			Username: relayServiceName(tunnel.ID), Password: tunnel.RelaySecret,
+			Username: model.RelayServiceName(tunnel.ID), Password: tunnel.RelaySecret,
 			RestrictSources: len(ids) > 0, AllowedIPs: addresses,
 		}
 		policy.Users = append(policy.Users, user)
@@ -67,7 +67,7 @@ func (s *TunnelService) removeEndpointRelay(client *gost.Client, tunnel *model.G
 	if len(peers) == 0 {
 		name := tunnel.ServiceID
 		if name == "" {
-			name = relayServiceName(tunnel.ID)
+			name = model.RelayServiceName(tunnel.ID)
 		}
 		if tunnel.ExitRule.Role != model.EndpointRoleExit {
 			return client.DeleteService(name)

@@ -89,6 +89,36 @@ func (r *RuleRepository) RecordExitRelayTraffic(id uint, serviceID string, input
 	return r.DB.Model(&model.GostRule{}).Where("id = ?", id).UpdateColumns(values).Error
 }
 
+var relayTrafficColumns = []string{
+	"relay_input_bytes", "relay_output_bytes", "relay_last_input_bytes", "relay_last_output_bytes", "relay_service_created_at",
+}
+
+func archiveExitTraffic(tx *gorm.DB, ruleID, nodeID uint, traffic model.RelayTraffic) error {
+	return tx.Create(&model.ExitRelayHistory{
+		RuleID: ruleID, NodeID: nodeID, InputBytes: traffic.InputBytes, OutputBytes: traffic.OutputBytes,
+	}).Error
+}
+
+// Older installations counted traffic on the connection before typed exits owned their counters.
+func changedExitWithHistory(previous, next *model.GostTunnel) bool {
+	exit := previous.ExitRule
+	return exit != nil && exit.Role == model.EndpointRoleExit && previous.RelayTraffic.ServiceCreatedAt > 0 &&
+		(next.ExitRuleID == nil || exit.ID != *next.ExitRuleID || previous.ExitNodeID != next.ExitNodeID)
+}
+
+func (r *TunnelRepository) archiveConnectionTraffic(previous *model.GostTunnel) error {
+	exit, traffic := previous.ExitRule, previous.RelayTraffic
+	if err := archiveExitTraffic(r.DB, exit.ID, previous.ExitNodeID, traffic); err != nil {
+		return err
+	}
+	// Peers may still use this listener. Carry over only the checkpoint, never the archived bytes.
+	if exit.ServiceID != model.RelayServiceName(previous.ID) || exit.RelayCounterID == exit.ServiceID {
+		return nil
+	}
+	return NewRuleRepository(r.DB).RecordExitRelayTraffic(exit.ID, exit.ServiceID, 0, 0,
+		traffic.LastInputBytes, traffic.LastOutputBytes, traffic.ServiceCreatedAt)
+}
+
 func relayTrafficUpdate(input, output, lastInput, lastOutput, created int64) map[string]any {
 	return map[string]any{
 		"relay_input_bytes":        gorm.Expr("relay_input_bytes + ?", input),

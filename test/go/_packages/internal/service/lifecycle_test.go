@@ -250,7 +250,7 @@ func TestTunnelStartRollsBackRelayAfterChainFailure(t *testing.T) {
 	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelChainCreateFailed)
 	stored, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
-	if stored.Status != model.TunnelStatusError || exitRemote.service(relayServiceName(tunnel.ID)).Name != "" {
+	if stored.Status != model.TunnelStatusError || exitRemote.service(model.RelayServiceName(tunnel.ID)).Name != "" {
 		t.Fatalf("failed start left a relay or wrong status: %+v", stored)
 	}
 }
@@ -269,7 +269,7 @@ func TestTunnelStartRollsBackRelayUntilExitReportsAnAddress(t *testing.T) {
 	requireServiceError(t, service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrExtractHostFailed)
 	stored, err := service.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
-	if stored.Status != model.TunnelStatusError || exitRemote.service(relayServiceName(tunnel.ID)).Name != "" ||
+	if stored.Status != model.TunnelStatusError || exitRemote.service(model.RelayServiceName(tunnel.ID)).Name != "" ||
 		entryRemote.chain(tunnelChainName(tunnel.ID)).Name != "" {
 		t.Fatal("missing exit address left live tunnel resources")
 	}

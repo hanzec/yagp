@@ -394,7 +394,7 @@ func TestSharingExistingAutherRelayKeepsItsDynamicPolicy(t *testing.T) {
 		t.Fatalf("recovering the missing Auther Relay lost independent credentials: %+v", users)
 	}
 	requireServiceError(t, tunnels.StopGroup(left.ID, testAdmin, testIP, testAgent), nil)
-	if users := exitRemote.policy(relay.Name).Users; len(users) != 1 || users[0].Username != relayServiceName(right.ID) {
+	if users := exitRemote.policy(relay.Name).Users; len(users) != 1 || users[0].Username != model.RelayServiceName(right.ID) {
 		t.Fatalf("legacy Auther did not revoke the removed tunnel: %+v", users)
 	}
 	requireUnchangedSharedRelay(t, exitRemote, relay, before)

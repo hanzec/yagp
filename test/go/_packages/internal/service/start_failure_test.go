@@ -157,7 +157,7 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 	start(bizerrors.ErrNodeTrafficQuotaUnavailable)
 	updateServiceFields(t, db, &exit, map[string]any{"traffic_limit_bytes": 0})
 
-	relay := gost.ServiceConfig{Name: relayServiceName(tunnel.ID), Handler: &gost.HandlerConfig{Type: "relay"}}
+	relay := gost.ServiceConfig{Name: model.RelayServiceName(tunnel.ID), Handler: &gost.HandlerConfig{Type: "relay"}}
 	updateServiceFields(t, db, &tunnel, map[string]any{"status": model.TunnelStatusStopped, "service_id": "", "chain_id": ""})
 	jsonRelay, err := json.Marshal(relay)
 	requireServiceError(t, err, nil)

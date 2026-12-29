@@ -161,11 +161,14 @@ func (s *TunnelService) UpdateGroup(id uint, req *dto.UpdateTunnelReq, user, ip,
 		return nil, err
 	}
 	var connection *model.GostTunnel
+	var matches []model.TunnelGroup
 	if changesConnection(req) {
 		if len(group.Connections) != 1 {
 			return nil, errors.ErrTunnelMultipleConnections
 		}
-		connection = &group.Connections[0]
+		// Keep the original exit available until the configuration and any old counters are saved together.
+		updated := group.Connections[0]
+		connection = &updated
 		if connection.EntryRuleID == nil && req.EntryRuleID == 0 && (req.Protocol == "" || req.RelayPort == 0) {
 			return nil, errors.ErrTunnelRelayConfigRequired
 		}
@@ -173,26 +176,22 @@ func (s *TunnelService) UpdateGroup(id uint, req *dto.UpdateTunnelReq, user, ip,
 			return nil, err
 		}
 		if group.EntryNodeID != connection.EntryNodeID || group.ExitNodeID != connection.ExitNodeID {
-			matches, err := s.tunnelRepo.MatchingGroups(connection.EntryNodeID, connection.ExitNodeID, group.ID)
+			matches, err = s.tunnelRepo.MatchingGroups(connection.EntryNodeID, connection.ExitNodeID, group.ID)
 			if err != nil {
 				return nil, err
-			}
-			if len(matches) != 0 {
-				if err := s.tunnelRepo.MergeGroup(group, connection, req.AllowlistNodeIDs != nil, matches); err != nil {
-					return nil, err
-				}
-				target := &matches[0]
-				s.recordGroupAction(target, model.ActionUpdate, "合并隧道", user, ip, agent)
-				return s.GetGroup(target.ID)
 			}
 			group.EntryNodeID, group.ExitNodeID = connection.EntryNodeID, connection.ExitNodeID
 		}
 	}
 	group.Name, group.Remark = req.Name, req.Remark
-	if err := s.tunnelRepo.SaveGroup(group, connection, req.AllowlistNodeIDs != nil); err != nil {
+	if err := s.tunnelRepo.SaveGroup(group, connection, req.AllowlistNodeIDs != nil, matches); err != nil {
 		return nil, err
 	}
-	s.recordGroupAction(group, model.ActionUpdate, "更新隧道", user, ip, agent)
+	label := "更新隧道"
+	if len(matches) != 0 {
+		group, label = &matches[0], "合并隧道"
+	}
+	s.recordGroupAction(group, model.ActionUpdate, label, user, ip, agent)
 	return s.GetGroup(group.ID)
 }
 

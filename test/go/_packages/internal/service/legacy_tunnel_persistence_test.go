@@ -30,7 +30,7 @@ func TestLegacyTunnelStartRetainsRetryStateOnPersistenceFailure(t *testing.T) {
 				requireServiceError(t, db.Exec("CREATE TRIGGER reject_tunnel_start BEFORE UPDATE ON tunnels WHEN NEW.status = '"+state+"' BEGIN SELECT RAISE(ABORT, 'test write rejected'); END").Error, nil)
 			case "rollback removal":
 				entry.rejectCommand("POST /config/chains", http.StatusServiceUnavailable)
-				exit.rejectCommand("DELETE /config/services/"+relayServiceName(tunnel.ID), http.StatusServiceUnavailable)
+				exit.rejectCommand("DELETE /config/services/"+model.RelayServiceName(tunnel.ID), http.StatusServiceUnavailable)
 			}
 			if err := service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 				t.Fatal("failed persistence or rollback was reported as successful")
@@ -41,10 +41,10 @@ func TestLegacyTunnelStartRetainsRetryStateOnPersistenceFailure(t *testing.T) {
 				if stored.Status != model.TunnelStatusStopped || stored.ServiceID != "" || stored.ChainID != "" {
 					t.Fatalf("failed tracking changed runtime: %+v", stored)
 				}
-			} else if stored.Status != model.TunnelStatusError || stored.ServiceID != relayServiceName(tunnel.ID) || stored.ChainID != tunnelChainName(tunnel.ID) {
+			} else if stored.Status != model.TunnelStatusError || stored.ServiceID != model.RelayServiceName(tunnel.ID) || stored.ChainID != tunnelChainName(tunnel.ID) {
 				t.Fatalf("failed start lost its retry identity: %+v", stored)
 			}
-			if entry.chain(tunnelChainName(tunnel.ID)).Name != "" || (exit.service(relayServiceName(tunnel.ID)).Name != "") != (failure == "rollback removal") {
+			if entry.chain(tunnelChainName(tunnel.ID)).Name != "" || (exit.service(model.RelayServiceName(tunnel.ID)).Name != "") != (failure == "rollback removal") {
 				t.Fatal("failed start skipped its available cleanup")
 			}
 			var audits int64
@@ -55,7 +55,7 @@ func TestLegacyTunnelStartRetainsRetryStateOnPersistenceFailure(t *testing.T) {
 			entry.rejectCommand("POST /config?format=yaml", 0)
 			entry.rejectCommand("POST /config/chains", 0)
 			exit.rejectCommand("POST /config?format=yaml", 0)
-			exit.rejectCommand("DELETE /config/services/"+relayServiceName(tunnel.ID), 0)
+			exit.rejectCommand("DELETE /config/services/"+model.RelayServiceName(tunnel.ID), 0)
 			if failure == "runtime tracking" || failure == "running status" {
 				requireServiceError(t, db.Exec("DROP TRIGGER reject_tunnel_start").Error, nil)
 			}

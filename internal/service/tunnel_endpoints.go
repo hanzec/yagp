@@ -338,7 +338,7 @@ func (s *TunnelService) rollbackEndpointTunnel(t *model.GostTunnel, saved bool) 
 }
 
 func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient, exitClient *gost.Client, host string) error {
-	name := relayServiceName(t.ID)
+	name := model.RelayServiceName(t.ID)
 	// Repairing a running tunnel may reuse a shared Relay named by a former peer.
 	if t.Status != model.TunnelStatusRunning || t.ServiceID == "" {
 		t.ServiceID = name
@@ -571,7 +571,7 @@ func (s *TunnelService) cleanupEndpointTunnel(t *model.GostTunnel, save bool) er
 		if len(exitPeers) == 0 {
 			name := t.ServiceID
 			if name == "" {
-				name = relayServiceName(t.ID)
+				name = model.RelayServiceName(t.ID)
 			}
 			cleanupErr = stderrors.Join(cleanupErr, exitClient.DeleteNamedTransparentBypass(relayPolicyName(name)))
 		}

@@ -69,7 +69,7 @@ func (f *transparentTestTunnel) assertStopped(t *testing.T) {
 		f.entryNode.service(dockerEntranceServiceName(f.source.ID)).Name != "" ||
 		f.entryNode.chain(tunnelChainName(f.tunnel.ID)).Name != "" ||
 		f.entryNode.chain(clashTunnelChainName(f.tunnel.ID)).Name != "" ||
-		f.exitNode.service(relayServiceName(f.tunnel.ID)).Name != "" {
+		f.exitNode.service(model.RelayServiceName(f.tunnel.ID)).Name != "" {
 		t.Fatalf("stopped tunnel left an active redirect, Gost resources, or running state: %+v", current)
 	}
 }
@@ -339,7 +339,7 @@ func TestEndpointTunnelRepairsExistingRelayAdmissionOnRetry(t *testing.T) {
 	f := newTransparentTestTunnel(t)
 	_, err := f.service.UpdateGroupAllowlist(t.Context(), f.tunnel.GroupID, []uint{f.entry.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	relay := relayServiceName(f.tunnel.ID)
+	relay := model.RelayServiceName(f.tunnel.ID)
 	seedRelay := func() {
 		t.Helper()
 		created, err := utils.GetGostClient(&f.exit).EnsureService(&gost.ServiceConfig{

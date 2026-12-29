@@ -422,7 +422,7 @@ func (r *TunnelTestResult) inspectExitRelay(ctx context.Context, tunnel *model.G
 
 	name := tunnel.ServiceID
 	if name == "" {
-		name = relayServiceName(tunnel.ID)
+		name = model.RelayServiceName(tunnel.ID)
 	}
 	for _, relay := range config.Services {
 		if relay.Name == name {

@@ -90,7 +90,7 @@ func TestTransparentIngressSelectedRulesAndDomainsUseDedicatedPolicy(t *testing.
 			t.Fatalf("selected matchers did not reach the dedicated policy: %+v", bypass)
 		}
 	}
-	exitRelay := f.exitNode.service(relayServiceName(f.tunnel.ID))
+	exitRelay := f.exitNode.service(model.RelayServiceName(f.tunnel.ID))
 	if exitRelay.Bypass != policyName {
 		t.Fatalf("exit Relay does not enforce the selected rules: %+v", exitRelay)
 	}

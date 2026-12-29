@@ -182,7 +182,7 @@ func (s *TunnelService) startConnection(tunnel *model.GostTunnel) (err error) {
 		}
 	}
 	id := tunnel.ID
-	relayName, chainName := relayServiceName(id), tunnelChainName(id)
+	relayName, chainName := model.RelayServiceName(id), tunnelChainName(id)
 	// Persist deterministic resource names before provisioning, including for a failed rollback.
 	if err := s.tunnelRepo.UpdateFields(tunnel, id, map[string]any{
 		"service_id": relayName, "chain_id": chainName, "status": model.TunnelStatusError,
@@ -318,7 +318,7 @@ func (s *TunnelService) removeLegacyTunnelRuntime(tunnel *model.GostTunnel) erro
 		chainID = tunnelChainName(tunnel.ID)
 	}
 	if serviceID == "" {
-		serviceID = relayServiceName(tunnel.ID)
+		serviceID = model.RelayServiceName(tunnel.ID)
 	}
 	if err := stderrors.Join(entryClient.DeleteChain(chainID), entryClient.DeleteChain(clashTunnelChainName(tunnel.ID)), exitClient.DeleteService(serviceID)); err != nil {
 		return err

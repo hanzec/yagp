@@ -139,6 +139,23 @@ func TestReassigningAStoppedTunnelMergesIntoTheExistingPair(t *testing.T) {
 	requireServiceError(t, repository.MigrateTunnelGroups(db), nil)
 	service := NewTunnelService(db)
 	request := dto.UpdateTunnelReq{Name: "A to C", EntryRuleID: endpoints[2].ID, ExitRuleID: endpoints[4].ID}
+	requireServiceError(t, repository.NewTunnelRepository(db).RecordRelayTraffic(rows[1].ID, 30, 40, 30, 40, 100), nil)
+	requireServiceError(t, db.Exec(`CREATE TRIGGER reject_merge BEFORE DELETE ON tunnel_groups
+		BEGIN SELECT RAISE(ABORT, 'merge rejected'); END`).Error, nil)
+	if _, err := service.UpdateGroup(rows[1].ID, &request, testAdmin, testIP, testAgent); err == nil {
+		t.Fatal("merge succeeded despite rejected group deletion")
+	}
+	original, err := service.tunnelRepo.FindByID(rows[1].ID)
+	requireServiceError(t, err, nil)
+	var history int64
+	requireServiceError(t, db.Model(&model.ExitRelayHistory{}).Count(&history).Error, nil)
+	want := model.RelayTraffic{InputBytes: 30, OutputBytes: 40, LastInputBytes: 30, LastOutputBytes: 40, ServiceCreatedAt: 100}
+	if original.GroupID != rows[1].ID || original.ExitNodeID != c || original.ExitRuleID == nil ||
+		*original.ExitRuleID != endpoints[3].ID || original.RelayTraffic != want || history != 0 {
+		t.Fatalf("failed merge left connection %+v and %d history rows", original, history)
+	}
+	requireServiceError(t, db.Exec("DROP TRIGGER reject_merge").Error, nil)
+
 	stopWatching := watchConnectionReloads(t, db)
 	merged, err := service.UpdateGroup(rows[1].ID, &request, testAdmin, testIP, testAgent)
 	stopWatching()
@@ -146,6 +163,11 @@ func TestReassigningAStoppedTunnelMergesIntoTheExistingPair(t *testing.T) {
 	if merged.ID != rows[0].ID || merged.Name != rows[0].Name || len(merged.Connections) != 2 ||
 		merged.Connections[1].ID != rows[1].ID || *merged.Connections[1].ExitRuleID != endpoints[4].ID || merged.Status != model.TunnelStatusStopped {
 		t.Fatalf("edited connection did not join the existing pair: group %+v, connections %+v", merged, merged.Connections)
+	}
+	usage, err := repository.NewNodeRepository(db).RelayUsageByNode(t.Context(), []uint{b, c})
+	requireServiceError(t, err, nil)
+	if usage[c] != 70 || usage[b] != 0 || merged.Connections[1].RelayTraffic != (model.RelayTraffic{}) {
+		t.Fatalf("merged relay usage = %v, connection counters = %+v", usage, merged.Connections[1].RelayTraffic)
 	}
 	alias, err := service.GetGroup(rows[1].ID)
 	requireServiceError(t, err, nil)

@@ -88,10 +88,6 @@ func (nodes sourceNodes) addresses(ids []uint, includeLocal bool) []string {
 	return slices.Compact(addresses)
 }
 
-func relayServiceName(id uint) string {
-	return fmt.Sprintf("relay-tunnel-%d", id)
-}
-
 func (s *GostAllowlistService) prepareRelay(client *gost.Client, relay *gost.ServiceConfig, tunnel *model.GostTunnel) error {
 	if !tunnel.AutoAllowlist && len(tunnel.AllowlistNodeIDs) == 0 {
 		return nil
@@ -131,7 +127,7 @@ func (s *GostAllowlistService) relayAdmission(tunnel *model.GostTunnel, nodes so
 	// A recovered sole survivor may still own a Relay named after a former peer.
 	name := tunnel.ServiceID
 	if name == "" {
-		name = relayServiceName(tunnel.ID)
+		name = model.RelayServiceName(tunnel.ID)
 	}
 	return &gost.AdmissionConfig{
 		Name:      gost.TunnelRelayAllowlistName(name),
@@ -237,7 +233,7 @@ func (s *GostAllowlistService) syncRelays(client *gost.Client, current *gost.Gos
 	for i := range tunnels {
 		tunnel := &tunnels[i]
 		if tunnel.ExitNodeID == nodeID && tunnel.ServiceID != "" &&
-			((tunnel.ExitRuleID == nil && tunnel.ServiceID == relayServiceName(tunnel.ID)) ||
+			((tunnel.ExitRuleID == nil && tunnel.ServiceID == model.RelayServiceName(tunnel.ID)) ||
 				(tunnel.ExitRuleID != nil && tunnel.Status == model.TunnelStatusRunning)) {
 			managed[tunnel.ServiceID] = *tunnel
 		}

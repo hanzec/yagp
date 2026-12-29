@@ -146,27 +146,21 @@ func (r *TunnelRepository) assignGroup(connection *model.GostTunnel, matches []m
 	return group, nil
 }
 
-func (r *TunnelRepository) SaveGroup(group *model.TunnelGroup, connection *model.GostTunnel, updateAllowlist bool) error {
+func (r *TunnelRepository) SaveGroup(group *model.TunnelGroup, connection *model.GostTunnel, updateAllowlist bool, matches []model.TunnelGroup) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
+		repo := NewTunnelRepository(tx)
 		if connection != nil {
-			if err := NewTunnelRepository(tx).Update(connection, updateAllowlist); err != nil {
+			if err := repo.updateConnection(&group.Connections[0], connection, updateAllowlist); err != nil {
 				return err
 			}
 		}
+		if len(matches) != 0 {
+			if _, err := repo.assignGroup(connection, matches); err != nil {
+				return err
+			}
+			return tx.Delete(group).Error
+		}
 		return tx.Model(group).Select("name", "remark", "entry_node_id", "exit_node_id", "updated_at").Updates(group).Error
-	})
-}
-
-func (r *TunnelRepository) MergeGroup(source *model.TunnelGroup, connection *model.GostTunnel, updateAllowlist bool, matches []model.TunnelGroup) error {
-	return r.DB.Transaction(func(tx *gorm.DB) error {
-		repo := NewTunnelRepository(tx)
-		if err := repo.Update(connection, updateAllowlist); err != nil {
-			return err
-		}
-		if _, err := repo.assignGroup(connection, matches); err != nil {
-			return err
-		}
-		return tx.Delete(source).Error
 	})
 }
 

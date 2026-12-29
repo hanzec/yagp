@@ -7,6 +7,7 @@ import (
 	"yagp/internal/dto"
 	bizerrors "yagp/internal/errors"
 	"yagp/internal/model"
+	"yagp/internal/repository"
 	"yagp/pkg/gost"
 )
 
@@ -90,18 +91,26 @@ func TestEndpointTunnelUsesExitOwnedPolicyAndTransport(t *testing.T) {
 	tunnels = NewTunnelService(db)
 	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertPolicy(&destination)
-	if exitRemote.service(relayServiceName(tunnel.ID)).Addr != ":18004" {
+	if exitRemote.service(model.RelayServiceName(tunnel.ID)).Addr != ":18004" {
 		t.Fatal("restart did not use the current exit listener port")
 	}
 	if forward := entryRemote.service(tunnel.EntryRule.ServiceID); forward.Addr != ":18005" {
 		t.Fatal("restart did not use the current entry listener port")
 	}
 	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	// The previous exit may still own samples from before per-endpoint accounting.
+	repo := repository.NewTunnelRepository(db)
+	requireServiceError(t, repo.RecordRelayTraffic(tunnel.ID, 30, 40, 30, 40, 100), nil)
 	_, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "replacement", EntryRuleID: source.ID, ExitRuleID: replacement.ID,
 		Protocol: "tcp", Targets: []string{"obsolete.test:80"}, Strategy: "hash"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	assertPolicy(&replacement)
+	exits, err := repo.EndpointExitTraffic(destination.ID, replacement.ID)
+	requireServiceError(t, err, nil)
+	if len(exits) != 2 || exits[0].InputBytes != 30 || exits[0].OutputBytes != 40 || !exits[0].Measured || exits[1].Measured {
+		t.Fatalf("changing the exit on the same node moved its historical counters: %+v", exits)
+	}
 	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 }
 

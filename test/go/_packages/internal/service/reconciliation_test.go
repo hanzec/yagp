@@ -37,7 +37,7 @@ func TestRuleReconciliationRepairsStatusAndExitAllowlist(t *testing.T) {
 	saveServiceFixtures(t, db, &tunnel, &other)
 	remote.resources = make(map[string]json.RawMessage)
 	for _, item := range []*model.GostTunnel{&tunnel, &other} {
-		item.ServiceID = relayServiceName(item.ID)
+		item.ServiceID = model.RelayServiceName(item.ID)
 		requireServiceError(t, db.Save(item).Error, nil)
 		remote.resources["/config/services/"+item.ServiceID] = fmt.Appendf(nil,
 			`{"name":%q,"handler":{"type":"relay"},"admission":%q}`, item.ServiceID, gost.LegacyRelayAllowlistName)

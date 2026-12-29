@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -76,4 +77,9 @@ type GostTunnel struct {
 // TableName 指定表名
 func (GostTunnel) TableName() string {
 	return "tunnels"
+}
+
+// RelayServiceName identifies the connection that originally created a shared listener.
+func RelayServiceName(id uint) string {
+	return fmt.Sprintf("relay-tunnel-%d", id)
 }

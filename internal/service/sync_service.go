@@ -325,7 +325,7 @@ func (s *RuleSyncService) recordRelayTraffic(nodeID uint, tunnels []model.GostTu
 		if tunnel.ExitNodeID != nodeID {
 			continue
 		}
-		name := relayServiceName(tunnel.ID)
+		name := model.RelayServiceName(tunnel.ID)
 		if tunnel.ExitRule != nil && tunnel.ExitRule.Role == model.EndpointRoleExit {
 			// Stopped links can retain an old runtime ID. Use the listener owned by the exit endpoint.
 			if tunnel.ExitRule.ServiceID == "" || tunnel.ServiceID != tunnel.ExitRule.ServiceID {
@@ -385,7 +385,7 @@ func (s *RuleSyncService) exitRelayCheckpoint(tunnel model.GostTunnel, serviceNa
 	}
 	// A running listener can predate exit-level accounting. Its name identifies the old checkpoint owner.
 	id, err := strconv.ParseUint(strings.TrimPrefix(serviceName, "relay-tunnel-"), 10, 64)
-	if err != nil || relayServiceName(uint(id)) != serviceName {
+	if err != nil || model.RelayServiceName(uint(id)) != serviceName {
 		return model.RelayTraffic{}, fmt.Errorf("无效的 Relay 服务名 %q", serviceName)
 	}
 	if uint(id) == tunnel.ID {

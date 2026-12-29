@@ -2,12 +2,15 @@ package service
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 
+	"yagp/internal/dto"
 	"yagp/internal/model"
 	"yagp/internal/repository"
 	"yagp/pkg/gost"
+	"yagp/pkg/nodegrpc"
 )
 
 func TestDashboardUsesActualExitRelayTraffic(t *testing.T) {
@@ -20,7 +23,12 @@ func TestDashboardUsesActualExitRelayTraffic(t *testing.T) {
 	running := model.GostTunnel{Name: "active relay", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Status: model.TunnelStatusRunning}
 	legacy := model.GostTunnel{Name: "relay with stats disabled", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Status: model.TunnelStatusRunning}
 	stopped := model.GostTunnel{Name: "stopped relay", EntryNodeID: entry.ID, ExitNodeID: other.ID}
-	saveServiceFixtures(t, db, &running, &legacy, &stopped)
+	tunnels := repository.NewTunnelRepository(db)
+	_, err := tunnels.AddGroupConnection(&running, nil)
+	requireServiceError(t, err, nil)
+	group, err := tunnels.FindGroup(running.GroupID, false)
+	requireServiceError(t, err, nil)
+	saveServiceFixtures(t, db, &legacy, &stopped)
 	rule := model.GostRule{Name: "proxied and direct traffic", Type: model.RuleTypeTunnel, TunnelID: &running.ID, ListenPort: 8080, InputBytes: 900, OutputBytes: 1200}
 	saveServiceFixtures(t, db, &rule)
 
@@ -29,11 +37,11 @@ func TestDashboardUsesActualExitRelayTraffic(t *testing.T) {
 	sample := func(created int64, input, output uint64) {
 		t.Helper()
 		cfg := gost.GostConfig{Services: []gost.ServiceConfig{
-			{Name: relayServiceName(running.ID), Handler: &gost.HandlerConfig{Type: "relay"}, Status: &gost.ServiceStatus{
+			{Name: model.RelayServiceName(running.ID), Handler: &gost.HandlerConfig{Type: "relay"}, Status: &gost.ServiceStatus{
 				CreateTime: created, State: "running", Stats: &gost.ServiceTrafficStats{InputBytes: input, OutputBytes: output},
 			}},
-			{Name: relayServiceName(legacy.ID), Handler: &gost.HandlerConfig{Type: "relay"}, Status: &gost.ServiceStatus{CreateTime: created, State: "running"}},
-			{Name: relayServiceName(stopped.ID), Handler: &gost.HandlerConfig{Type: "relay"}, Status: &gost.ServiceStatus{
+			{Name: model.RelayServiceName(legacy.ID), Handler: &gost.HandlerConfig{Type: "relay"}, Status: &gost.ServiceStatus{CreateTime: created, State: "running"}},
+			{Name: model.RelayServiceName(stopped.ID), Handler: &gost.HandlerConfig{Type: "relay"}, Status: &gost.ServiceStatus{
 				CreateTime: created, State: "running", Stats: &gost.ServiceTrafficStats{InputBytes: 800},
 			}},
 		}}
@@ -67,7 +75,7 @@ func TestDashboardUsesActualExitRelayTraffic(t *testing.T) {
 	}
 	// Saving an older settings form must not replace the last relay checkpoint.
 	running.Remark = "new remark"
-	requireServiceError(t, repository.NewTunnelRepository(db).Update(&running, false), nil)
+	requireServiceError(t, tunnels.SaveGroup(group, &running, false, nil), nil)
 	requireServiceError(t, db.First(&running, running.ID).Error, nil)
 	if running.RelayTraffic.InputBytes != 410 || running.RelayTraffic.LastInputBytes != 30 {
 		t.Fatalf("saved relay checkpoint = %+v", running.RelayTraffic)
@@ -116,6 +124,59 @@ func TestDashboardGroupsRelayTrafficByExitEndpoint(t *testing.T) {
 	}
 }
 
+func TestSharedExitTrafficContinuesAfterOriginalTunnelIsReassigned(t *testing.T) {
+	for _, sampled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exit_already_sampled=%t", sampled), func(t *testing.T) {
+			db := newServiceTestDB(t)
+			loadServiceConfig(t, "report:\n  listen: 127.0.0.1:39001\n")
+			remote := &sharedRelayTestNode{lifecycleNode: lifecycleNode{t: t}, policies: make(map[string]nodegrpc.RelayAuthConfig)}
+			first := startServiceTestNode(t, &lifecycleNode{t: t})
+			second := startServiceTestNode(t, &lifecycleNode{t: t})
+			exit := startServiceTestNode(t, remote)
+			second.Name, exit.Name = "second entry", "shared exit"
+			other := model.GostNode{Name: "other exit"}
+			saveServiceFixtures(t, db, &first, &second, &exit, &other)
+			a := model.GostRule{Name: "entry A", NodeID: &first.ID, Role: model.EndpointRoleEntry, Protocol: "tcp", ListenPort: 8001}
+			b := model.GostRule{Name: "entry B", NodeID: &second.ID, Role: model.EndpointRoleEntry, Protocol: "tcp", ListenPort: 8002}
+			shared := model.GostRule{Name: "shared", NodeID: &exit.ID, Role: model.EndpointRoleExit,
+				Protocol: "tcp", ListenPort: 9001, Targets: []string{"app.test:443"}}
+			replacement := model.GostRule{Name: "replacement", NodeID: &other.ID, Role: model.EndpointRoleExit,
+				Protocol: "tcp", ListenPort: 9002, Targets: []string{"app.test:443"}}
+			saveServiceFixtures(t, db, &a, &b, &shared, &replacement)
+
+			svc := NewTunnelService(db)
+			owner := startSharedTunnel(t, svc, "original", a.ID, shared.ID)
+			peer := startSharedTunnel(t, svc, "remaining", b.ID, shared.ID)
+			if peer.GroupID == owner.GroupID || owner.ServiceID == "" || peer.ServiceID != owner.ServiceID {
+				t.Fatal("expected independent groups using the same Relay")
+			}
+			repo := repository.NewTunnelRepository(db)
+			requireServiceError(t, repo.RecordRelayTraffic(owner.ID, 100, 250, 100, 250, 10), nil)
+			if sampled {
+				requireServiceError(t, repository.NewRuleRepository(db).RecordExitRelayTraffic(shared.ID, owner.ServiceID, 20, 30, 120, 280, 10), nil)
+			}
+			requireServiceError(t, svc.StopGroup(owner.GroupID, testAdmin, testIP, testAgent), nil)
+			_, err := svc.UpdateGroup(owner.GroupID, &dto.UpdateTunnelReq{
+				Name: owner.Name, EntryRuleID: a.ID, ExitRuleID: replacement.ID,
+			}, testAdmin, testIP, testAgent)
+			requireServiceError(t, err, nil)
+
+			// The remaining group still reports cumulative counters from the original listener.
+			relay := remote.service(owner.ServiceID)
+			relay.Status = &gost.ServiceStatus{CreateTime: 10, State: "running", Stats: &gost.ServiceTrafficStats{InputBytes: 140, OutputBytes: 300}}
+			current, err := repo.FindByNodeID(exit.ID)
+			requireServiceError(t, err, nil)
+			NewRuleSyncService(db).recordRelayTraffic(exit.ID, current, []gost.ServiceConfig{relay})
+			got, err := repo.EndpointExitTraffic(shared.ID, replacement.ID)
+			requireServiceError(t, err, nil)
+			want := repository.TrafficTotals{InputBytes: 140, OutputBytes: 300}
+			if len(got) != 2 || !got[0].Running || got[0].TrafficTotals != want || got[1].Measured {
+				t.Fatalf("exit counters after reassigning the original tunnel = %+v", got)
+			}
+		})
+	}
+}
+
 func TestSharedExitTrafficContinuesAfterOriginalTunnelIsDeleted(t *testing.T) {
 	db := newServiceTestDB(t)
 	entry := model.GostNode{Name: "entry"}
@@ -125,7 +186,7 @@ func TestSharedExitTrafficContinuesAfterOriginalTunnelIsDeleted(t *testing.T) {
 	saveServiceFixtures(t, db, &endpoint)
 	owner := model.GostTunnel{Name: "original tunnel", EntryNodeID: entry.ID, ExitNodeID: exit.ID, ExitRuleID: &endpoint.ID, Status: model.TunnelStatusRunning}
 	saveServiceFixtures(t, db, &owner)
-	serviceName := relayServiceName(owner.ID)
+	serviceName := model.RelayServiceName(owner.ID)
 	requireServiceError(t, db.Model(&endpoint).Update("service_id", serviceName).Error, nil)
 	remaining := model.GostTunnel{Name: "remaining tunnel", EntryNodeID: entry.ID, ExitNodeID: exit.ID, ExitRuleID: &endpoint.ID, ServiceID: serviceName, Status: model.TunnelStatusRunning}
 	saveServiceFixtures(t, db, &remaining)
