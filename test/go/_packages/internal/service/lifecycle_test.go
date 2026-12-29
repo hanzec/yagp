@@ -168,9 +168,9 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 	rule, err := rules.Create(ruleReq, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	requireServiceError(t, rules.Start(rule.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotRunning)
-	requireServiceError(t, tunnels.Delete(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelHasRules)
+	requireServiceError(t, tunnels.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelHasRules)
 	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	_, err = tunnels.UpdateAllowlist(context.Background(), tunnel.ID, []uint{entry.ID}, testAdmin, testIP, testAgent)
+	_, err = tunnels.UpdateGroupAllowlist(context.Background(), tunnel.GroupID, []uint{entry.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 
 	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
@@ -198,7 +198,7 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 	}
 	_, err = tunnels.Update(tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelRunning)
-	tunnelList, total, err := tunnels.List(&dto.TunnelListReq{NodeID: exit.ID, Status: "running", Keyword: "relay"})
+	tunnelList, total, err := tunnels.ListGroups(&dto.TunnelListReq{NodeID: exit.ID, Status: "running", Keyword: "relay"})
 	requireServiceError(t, err, nil)
 	if total != 1 || len(tunnelList) != 1 || tunnelList[0].ID != tunnel.ID {
 		t.Fatalf("filtered tunnels = %+v, total %d", tunnelList, total)
@@ -222,7 +222,7 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 		t.Fatalf("dashboard statistics = %+v", stats)
 	}
 	requireServiceError(t, rules.Delete(rule.ID, testAdmin, testIP, testAgent), nil)
-	requireServiceError(t, tunnels.Delete(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), nil)
 	if entryRemote.chain(running.ChainID).Name != "" || exitRemote.service(running.ServiceID).Name != "" {
 		t.Fatal("deleting running tunnel did not remove both endpoints")
 	}
@@ -230,7 +230,7 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 	requireServiceError(t, err, bizerrors.ErrTunnelNotFound)
 	_, err = tunnels.Update(tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelNotFound)
-	requireServiceError(t, tunnels.Delete(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotFound)
+	requireServiceError(t, tunnels.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotFound)
 	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), gorm.ErrRecordNotFound)
 	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), gorm.ErrRecordNotFound)
 }

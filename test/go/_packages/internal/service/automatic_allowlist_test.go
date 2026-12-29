@@ -201,7 +201,7 @@ func TestLegacyAllowlistUpdatesLeaveAutomaticMode(t *testing.T) {
 				ids = []uint{}
 			}
 			if separateEndpoint {
-				_, err = tunnels.UpdateAllowlist(t.Context(), tunnel.ID, ids, testAdmin, testIP, testAgent)
+				_, err = tunnels.UpdateGroupAllowlist(t.Context(), tunnel.GroupID, ids, testAdmin, testIP, testAgent)
 			} else {
 				_, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "explicit selection", Protocol: "tcp", RelayPort: 18443, AllowlistNodeIDs: ids}, testAdmin, testIP, testAgent)
 			}

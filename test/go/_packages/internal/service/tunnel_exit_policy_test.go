@@ -78,9 +78,9 @@ func TestEndpointTunnelUsesExitOwnedPolicyAndTransport(t *testing.T) {
 	if active.EntryRule.ListenPort != source.ListenPort || active.ExitRule.ListenPort != oldPort || active.ExitRule.Targets[0] != "one.test:443" {
 		t.Fatalf("running tunnel did not report its applied settings: %+v", active)
 	}
-	listed, total, err := tunnels.List(&dto.TunnelListReq{})
+	listed, total, err := tunnels.ListGroups(&dto.TunnelListReq{})
 	requireServiceError(t, err, nil)
-	if total != 1 || len(listed) != 1 || listed[0].ExitRule.ListenPort != oldPort {
+	if total != 1 || len(listed) != 1 || len(listed[0].Connections) != 1 || listed[0].Connections[0].ExitRule.ListenPort != oldPort {
 		t.Fatalf("tunnel list did not report the applied listener: %+v", listed)
 	}
 	_, err = rules.Create(&dto.CreateRuleReq{Name: "conflicting listener", NodeID: &exit.ID,

@@ -205,9 +205,6 @@ func (r *NodeRepository) FindByIDWithRelations(id uint) (*model.GostNode, error)
 
 // List 查询节点列表
 func (r *NodeRepository) List(opt *QueryOption, tag string) ([]model.GostNode, int64, error) {
-	var nodes []model.GostNode
-	var total int64
-
 	db := r.DB.Model(&model.GostNode{})
 	if tag != "" {
 		if db.Dialector.Name() == "mysql" {
@@ -217,27 +214,7 @@ func (r *NodeRepository) List(opt *QueryOption, tag string) ([]model.GostNode, i
 		}
 	}
 
-	// 应用条件过滤（统计总数前）
-	db = ApplyConditions(db, opt)
-
-	// 统计总数（包含过滤条件）
-	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	// 默认按创建时间倒序
-	if opt == nil || len(opt.Orders) == 0 {
-		db = db.Order("created_at DESC")
-	}
-
-	// 应用分页
-	db = ApplyPagination(db, opt)
-
-	if err := db.Find(&nodes).Error; err != nil {
-		return nil, 0, err
-	}
-
-	return nodes, total, nil
+	return listPage[model.GostNode](db, opt)
 }
 
 func (r *NodeRepository) RoutingOptions(ctx context.Context, before uint) ([]model.RoutingNodeOption, uint, error) {

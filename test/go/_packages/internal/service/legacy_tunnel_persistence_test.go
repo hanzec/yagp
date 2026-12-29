@@ -114,7 +114,7 @@ func TestLegacyTunnelRemovalRetainsUnconfirmedRuntime(t *testing.T) {
 				requireServiceError(t, err, nil)
 				remove := service.Stop
 				if operation == "delete" {
-					remove = service.Delete
+					remove = service.DeleteGroup
 				}
 				switch failure {
 				case "chain removal":
@@ -183,7 +183,7 @@ func TestLegacyTunnelDeletePropagatesDatabaseFailureAfterCleanup(t *testing.T) {
 	db := service.tunnelRepo.DB
 	requireServiceError(t, service.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	requireServiceError(t, db.Exec("CREATE TRIGGER reject_tunnel_delete BEFORE UPDATE OF deleted_at ON tunnels BEGIN SELECT RAISE(ABORT, 'delete persistence unavailable'); END").Error, nil)
-	if err := service.Delete(tunnel.ID, testAdmin, testIP, testAgent); err == nil || !strings.Contains(err.Error(), "delete persistence unavailable") {
+	if err := service.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent); err == nil || !strings.Contains(err.Error(), "delete persistence unavailable") {
 		t.Fatalf("delete write failure = %v", err)
 	}
 	stored, err := service.GetByID(tunnel.ID)
@@ -192,7 +192,7 @@ func TestLegacyTunnelDeletePropagatesDatabaseFailureAfterCleanup(t *testing.T) {
 		t.Fatalf("completed cleanup was not persisted: %+v", stored)
 	}
 	requireServiceError(t, db.Exec("DROP TRIGGER reject_tunnel_delete").Error, nil)
-	requireServiceError(t, service.Delete(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, service.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), nil)
 }
 
 func newLegacyTunnelTest(t *testing.T) (*TunnelService, *model.GostTunnel, *lifecycleNode, *lifecycleNode) {

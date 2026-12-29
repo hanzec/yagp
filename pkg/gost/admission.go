@@ -3,7 +3,6 @@ package gost
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"slices"
 )
@@ -114,10 +113,8 @@ func (c *Client) writeAdmissionConfig(method, path string, payload any) (bool, e
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		body, _ := io.ReadAll(resp.Body)
-		return false, fmt.Errorf("写入 Gost 准入配置失败: %s", body)
+		return false, fmt.Errorf("写入 Gost 准入配置失败: %s", resp.Body)
 	}
 	return true, nil
 }

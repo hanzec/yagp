@@ -25,8 +25,9 @@ func TestTunnelRepositoryEndpointAssociations(t *testing.T) {
 		Name: "legacy relay", EntryNodeID: exitNode.ID, ExitNodeID: entryNode.ID,
 		Status: model.TunnelStatusRunning,
 	}
-	mustPersist(t, tunnels.Create(&linked))
-	mustPersist(t, tunnels.Create(&legacy))
+	group, err := tunnels.AddGroupConnection(&linked, nil)
+	mustPersist(t, err)
+	mustPersist(t, db.Create(&legacy).Error)
 	rules := NewRuleRepository(db)
 	bindings, err := rules.EntranceBindings([]uint{entry.ID, exit.ID})
 	mustPersist(t, err)
@@ -57,12 +58,12 @@ func TestTunnelRepositoryEndpointAssociations(t *testing.T) {
 	detail, err := tunnels.FindByID(linked.ID)
 	mustPersist(t, err)
 	assertAssociations(*detail)
-	list, total, err := tunnels.List(&QueryOption{Conditions: map[string]any{"id = ?": linked.ID}})
+	list, total, err := tunnels.ListGroups(&QueryOption{Conditions: map[string]any{"tunnel_groups.id = ?": group.ID}})
 	mustPersist(t, err)
-	if total != 1 || len(list) != 1 {
+	if total != 1 || len(list) != 1 || len(list[0].Connections) != 1 {
 		t.Fatalf("expected one linked tunnel, got %d of %d", len(list), total)
 	}
-	assertAssociations(list[0])
+	assertAssociations(list[0].Connections[0])
 
 	mustPersist(t, tunnels.StopByNodeID(entryNode.ID))
 	detail, err = tunnels.FindByID(linked.ID)

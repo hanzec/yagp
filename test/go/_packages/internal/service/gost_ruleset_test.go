@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
 
 	"yagp/internal/model"
 
-	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 )
 
@@ -23,18 +21,7 @@ func TestGostRulesetKeepsLastValidConversion(t *testing.T) {
 		_, _ = fmt.Fprint(w, payload.Load().(string))
 	}))
 	defer upstream.Close()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "rules.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := db.AutoMigrate(&model.GostRuleset{}); err != nil {
-		t.Fatal(err)
-	}
+	db := newServiceTestDB(t)
 	service := NewGostRulesetService(db)
 	service.client = upstream.Client()
 	ctx := context.Background()

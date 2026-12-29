@@ -179,7 +179,7 @@ func TestLegacyEndpointTunnelStoresOriginalTargetPolicy(t *testing.T) {
 	f := newTransparentTestTunnel(t)
 	f.source.Protocol, f.source.UseClashRuleset = model.RuleProtocolTransparent, false
 	requireServiceError(t, f.db.Model(&f.source).Select("Protocol", "UseClashRuleset").Updates(&f.source).Error, nil)
-	requireServiceError(t, f.db.Delete(&f.tunnel).Error, nil)
+	requireServiceError(t, f.service.DeleteGroup(f.tunnel.GroupID, testAdmin, testIP, testAgent), nil)
 	tunnel, err := f.service.Create(&dto.CreateTunnelReq{Name: "legacy selected endpoints", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID,
 		UseOriginalTarget: true, ManualDomains: []string{"Selected.Example."}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)

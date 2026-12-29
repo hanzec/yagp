@@ -20,11 +20,6 @@ func NewTunnelRepository(db *gorm.DB) *TunnelRepository {
 	}
 }
 
-// Create 创建隧道
-func (r *TunnelRepository) Create(tunnel *model.GostTunnel) error {
-	return r.DB.Create(tunnel).Error
-}
-
 // Update 只更新隧道可编辑的配置。
 func (r *TunnelRepository) Update(tunnel *model.GostTunnel, updateAllowlist bool) error {
 	fields := []string{"name", "entry_node_id", "exit_node_id", "entry_rule_id", "exit_rule_id", "protocol", "protocol_options", "relay_port", "targets", "use_clash_ruleset", "use_original_target", "ruleset_ids", "manual_domains", "strategy", "remark", "updated_at"}
@@ -51,39 +46,6 @@ func (r *TunnelRepository) FindByID(id uint) (*model.GostTunnel, error) {
 		return nil, err
 	}
 	return &tunnel, nil
-}
-
-// List 查询隧道列表
-func (r *TunnelRepository) List(opt *QueryOption) ([]model.GostTunnel, int64, error) {
-	var tunnels []model.GostTunnel
-	var total int64
-
-	db := r.DB.Model(&model.GostTunnel{})
-
-	// 应用条件过滤
-	db = ApplyConditions(db, opt)
-
-	// 统计总数（包含过滤条件）
-	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	// 预加载节点和关联规则
-	db = db.Preload("EntryNode").Preload("ExitNode").Preload("EntryRule").Preload("ExitRule")
-
-	// 默认按创建时间倒序
-	if opt == nil || len(opt.Orders) == 0 {
-		db = db.Order("created_at DESC")
-	}
-
-	// 应用分页
-	db = ApplyPagination(db, opt)
-
-	if err := db.Find(&tunnels).Error; err != nil {
-		return nil, 0, err
-	}
-
-	return tunnels, total, nil
 }
 
 // UpdateStatus 更新隧道状态

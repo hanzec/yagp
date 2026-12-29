@@ -3,7 +3,6 @@ package handler
 import (
 	"fmt"
 	"net/http"
-	"strconv"
 	"time"
 
 	"yagp/pkg/gost"
@@ -60,17 +59,16 @@ func (h *NodeHandler) GostLogs(c *gin.Context) {
 }
 
 func (h *NodeHandler) nodeClient(c *gin.Context) (*gost.Client, uint) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "无效的节点 ID")
+	id, ok := resourceID(c, "节点", 1)
+	if !ok {
 		return nil, 0
 	}
-	client, err := h.nodeService.CreateGostClient(uint(id))
+	client, err := h.nodeService.CreateGostClient(id)
 	if err != nil {
 		response.HandleError(c, err)
 		return nil, 0
 	}
-	return client, uint(id)
+	return client, id
 }
 
 func (h *NodeHandler) recordOperation(c *gin.Context, id uint, details string) {

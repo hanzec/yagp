@@ -252,57 +252,8 @@ func TestNodeHTTPCurrentPeriodTraffic(t *testing.T) {
 	}
 }
 
-func TestNodeHTTPUncappedTrafficIncludesExistingRelaySamples(t *testing.T) {
-	f := newHandlerHTTPFixture(t)
-	f.registerNodes()
-	nodes := []model.GostNode{
-		{Name: "shared exit", TrafficResetPeriod: "monthly", TrafficQuotaState: model.TrafficQuotaPending, TrafficQuotaUsedBytes: 999},
-		{Name: "entry with observer traffic"},
-		{Name: "zero-byte exit"},
-		{Name: "unsampled node"},
-		{Name: "capped exit", TrafficLimitBytes: 500, TrafficQuotaState: model.TrafficQuotaActive, TrafficQuotaUsedBytes: 66},
-	}
-	mustSucceed := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	mustSucceed(f.db.Create(&nodes).Error)
-	shared, entry, zero, unsampled, capped := nodes[0].ID, nodes[1].ID, nodes[2].ID, nodes[3].ID, nodes[4].ID
-	mustSucceed(f.db.Model(&nodes[4]).Update("traffic_quota_window_start", 0).Error)
-	// A shared exit may have counted traffic per tunnel before it started counting per endpoint.
-	exits := []model.GostRule{
-		{NodeID: &shared, Name: "shared", Role: model.EndpointRoleExit, ListenPort: 8001},
-		{NodeID: &zero, Name: "observed zero", Role: model.EndpointRoleExit, ListenPort: 8002},
-		{NodeID: &capped, Name: "quota", Role: model.EndpointRoleExit, ListenPort: 8003},
-		{NodeID: &shared, Name: "archived", Role: model.EndpointRoleExit, ListenPort: 8004},
-	}
-	mustSucceed(f.db.Create(&exits).Error)
-	rules := repository.NewRuleRepository(f.db)
-	mustSucceed(rules.RecordExitRelayTraffic(exits[0].ID, "relay-tunnel-1", 30, 40, 30, 40, 100))
-	mustSucceed(rules.RecordExitRelayTraffic(exits[1].ID, "relay-tunnel-4", 0, 0, 0, 0, 100))
-	mustSucceed(rules.RecordExitRelayTraffic(exits[2].ID, "relay-tunnel-5", 70, 80, 70, 80, 100))
-	mustSucceed(rules.RecordExitRelayTraffic(exits[3].ID, "relay-tunnel-6", 5, 5, 5, 5, 100))
-	tunnels := []model.GostTunnel{
-		{Name: "archived link", EntryNodeID: entry, ExitNodeID: shared, ExitRuleID: &exits[0].ID},
-		{Name: "existing link sharing the exit", EntryNodeID: entry, ExitNodeID: shared, ExitRuleID: &exits[0].ID},
-		{Name: "another link sharing the exit", EntryNodeID: entry, ExitNodeID: shared, ExitRuleID: &exits[0].ID},
-		{Name: "legacy link", EntryNodeID: entry, ExitNodeID: shared},
-		{Name: "unsampled link", EntryNodeID: entry, ExitNodeID: unsampled},
-	}
-	mustSucceed(f.db.Create(&tunnels).Error)
-	tunnelRepo := repository.NewTunnelRepository(f.db)
-	mustSucceed(tunnelRepo.RecordRelayTraffic(tunnels[0].ID, 10, 20, 10, 20, 100))
-	mustSucceed(tunnelRepo.Delete(tunnels[0].ID))
-	mustSucceed(tunnelRepo.RecordRelayTraffic(tunnels[3].ID, 1, 2, 1, 2, 100))
-	nodeRepo := repository.NewNodeRepository(f.db)
-	mustSucceed(nodeRepo.UpdateStats(shared, 3, 4))
-	mustSucceed(nodeRepo.UpdateStats(entry, 7, 8))
-	// Archived counters stay attributed to the node after an exit is removed.
-	mustSucceed(f.db.Delete(&exits[3]).Error)
-
-	want := map[uint]uint64{shared: 120, entry: 15, zero: 0, capped: 66}
+func (f *handlerHTTPFixture) checkNodeUsage(t *testing.T, nodes []model.GostNode, want map[uint]uint64) {
+	t.Helper()
 	check := func(got nodeTrafficResponse) {
 		t.Helper()
 		used, measured := want[got.ID]
@@ -325,20 +276,89 @@ func TestNodeHTTPUncappedTrafficIncludesExistingRelaySamples(t *testing.T) {
 	}
 }
 
+func TestNodeHTTPUncappedTrafficIncludesExistingRelaySamples(t *testing.T) {
+	f := newHandlerHTTPFixture(t)
+	f.registerNodes()
+	nodes := []model.GostNode{
+		{Name: "shared exit", TrafficResetPeriod: "monthly", TrafficQuotaState: model.TrafficQuotaPending, TrafficQuotaUsedBytes: 999},
+		{Name: "entry with observer traffic"},
+		{Name: "zero-byte exit"},
+		{Name: "unsampled node"},
+		{Name: "capped exit", TrafficLimitBytes: 500, TrafficQuotaState: model.TrafficQuotaActive, TrafficQuotaUsedBytes: 66},
+	}
+	mustSucceed(t, f.db.Create(&nodes).Error)
+	shared, entry, zero, unsampled, capped := nodes[0].ID, nodes[1].ID, nodes[2].ID, nodes[3].ID, nodes[4].ID
+	mustSucceed(t, f.db.Model(&nodes[4]).Update("traffic_quota_window_start", 0).Error)
+	// A shared exit may have counted traffic per tunnel before it started counting per endpoint.
+	exits := []model.GostRule{
+		{NodeID: &shared, Name: "shared", Role: model.EndpointRoleExit, ListenPort: 8001},
+		{NodeID: &zero, Name: "observed zero", Role: model.EndpointRoleExit, ListenPort: 8002},
+		{NodeID: &capped, Name: "quota", Role: model.EndpointRoleExit, ListenPort: 8003},
+		{NodeID: &shared, Name: "archived", Role: model.EndpointRoleExit, ListenPort: 8004},
+	}
+	mustSucceed(t, f.db.Create(&exits).Error)
+	rules := repository.NewRuleRepository(f.db)
+	mustSucceed(t, rules.RecordExitRelayTraffic(exits[0].ID, "relay-tunnel-1", 30, 40, 30, 40, 100))
+	mustSucceed(t, rules.RecordExitRelayTraffic(exits[1].ID, "relay-tunnel-4", 0, 0, 0, 0, 100))
+	mustSucceed(t, rules.RecordExitRelayTraffic(exits[2].ID, "relay-tunnel-5", 70, 80, 70, 80, 100))
+	mustSucceed(t, rules.RecordExitRelayTraffic(exits[3].ID, "relay-tunnel-6", 5, 5, 5, 5, 100))
+	tunnels := []model.GostTunnel{
+		{Name: "archived link", EntryNodeID: entry, ExitNodeID: shared, ExitRuleID: &exits[0].ID},
+		{Name: "existing link sharing the exit", EntryNodeID: entry, ExitNodeID: shared, ExitRuleID: &exits[0].ID},
+		{Name: "another link sharing the exit", EntryNodeID: entry, ExitNodeID: shared, ExitRuleID: &exits[0].ID},
+		{Name: "legacy link", EntryNodeID: entry, ExitNodeID: shared},
+		{Name: "unsampled link", EntryNodeID: entry, ExitNodeID: unsampled},
+	}
+	mustSucceed(t, f.db.Create(&tunnels).Error)
+	tunnelRepo := repository.NewTunnelRepository(f.db)
+	mustSucceed(t, tunnelRepo.RecordRelayTraffic(tunnels[0].ID, 10, 20, 10, 20, 100))
+	mustSucceed(t, tunnelRepo.Delete(tunnels[0].ID))
+	mustSucceed(t, tunnelRepo.RecordRelayTraffic(tunnels[3].ID, 1, 2, 1, 2, 100))
+	nodeRepo := repository.NewNodeRepository(f.db)
+	mustSucceed(t, nodeRepo.UpdateStats(shared, 3, 4))
+	mustSucceed(t, nodeRepo.UpdateStats(entry, 7, 8))
+	// Archived counters stay attributed to the node after an exit is removed.
+	mustSucceed(t, f.db.Delete(&exits[3]).Error)
+
+	want := map[uint]uint64{shared: 120, entry: 15, zero: 0, capped: 66}
+	f.checkNodeUsage(t, nodes, want)
+}
+
+func TestHTTPRejectsPartialTrafficTotals(t *testing.T) {
+	f := newHandlerHTTPFixture(t)
+	f.registerNodes()
+	f.registerForwarding()
+	f.registerSettings()
+	node := model.GostNode{Name: "exit node"}
+	mustSucceed(t, f.db.Create(&node).Error)
+	exit := model.GostRule{Name: "exit", NodeID: &node.ID, Role: model.EndpointRoleExit, ListenPort: 8443}
+	mustSucceed(t, f.db.Create(&exit).Error)
+	rules := repository.NewRuleRepository(f.db)
+	mustSucceed(t, rules.RecordExitRelayTraffic(exit.ID, "relay-tunnel-1", 30, 40, 30, 40, 100))
+
+	// The page queries still succeed when only the historical counters are unavailable.
+	mustSucceed(t, f.db.Migrator().DropTable(&model.ExitRelayHistory{}))
+	for _, path := range []string{
+		"/nodes", fmt.Sprintf("/nodes/%d", node.ID),
+		"/rules", fmt.Sprintf("/rules/%d", exit.ID), "/dashboard/stats",
+	} {
+		reply := f.request(t, "GET", path, "", 500)
+		if len(reply.Data) > 0 && string(reply.Data) != "null" {
+			t.Fatalf("%s returned partial data: %s", path, reply.Data)
+		}
+	}
+	mustSucceed(t, f.db.AutoMigrate(&model.ExitRelayHistory{}))
+	f.checkNodeUsage(t, []model.GostNode{node}, map[uint]uint64{node.ID: 70})
+}
+
 func TestNodeHTTPKeepsRelayTrafficOnOriginalNodeWhenExitMoves(t *testing.T) {
 	f := newHandlerHTTPFixture(t)
 	f.registerNodes()
 	f.registerForwarding()
 	f.engine.GET("/dashboard/stats", NewStatsHandler(service.NewStatsService(f.db)).GetDashboard)
 
-	mustSucceed := func(err error) {
-		t.Helper()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
 	nodes := []model.GostNode{{Name: "original"}, {Name: "destination"}, {Name: "entry"}}
-	mustSucceed(f.db.Create(&nodes).Error)
+	mustSucceed(t, f.db.Create(&nodes).Error)
 	original, destination, entry := nodes[0].ID, nodes[1].ID, nodes[2].ID
 	exit := model.GostRule{
 		NodeID: &original, Name: "movable exit", Role: model.EndpointRoleExit, ListenPort: 8443,
@@ -349,13 +369,13 @@ func TestNodeHTTPKeepsRelayTrafficOnOriginalNodeWhenExitMoves(t *testing.T) {
 		},
 		RelayCounterID: "relay-tunnel-1",
 	}
-	mustSucceed(f.db.Create(&exit).Error)
+	mustSucceed(t, f.db.Create(&exit).Error)
 	tunnels := repository.NewTunnelRepository(f.db)
 	rules := repository.NewRuleRepository(f.db)
 	newTunnel := func(nodeID uint) uint {
 		t.Helper()
 		tunnel := model.GostTunnel{Name: "link", EntryNodeID: entry, ExitNodeID: nodeID, ExitRuleID: &exit.ID}
-		mustSucceed(tunnels.Create(&tunnel))
+		mustSucceed(t, f.db.Create(&tunnel).Error)
 		f.migrateTunnelGroups(t)
 		return tunnel.ID
 	}
@@ -372,30 +392,6 @@ func TestNodeHTTPKeepsRelayTrafficOnOriginalNodeWhenExitMoves(t *testing.T) {
 			t.Fatalf("exit is on node %v, want %d", moved.NodeID, nodeID)
 		}
 	}
-	checkUsage := func(want map[uint]uint64) {
-		t.Helper()
-		check := func(got nodeTrafficResponse) {
-			t.Helper()
-			used, measured := want[got.ID]
-			if (got.CurrentPeriodUsedBytes != nil) != measured {
-				t.Fatalf("node %q reported usage: %t, want %t", got.Name, got.CurrentPeriodUsedBytes != nil, measured)
-			}
-			if measured && *got.CurrentPeriodUsedBytes != used {
-				t.Fatalf("node %q usage = %d, want %d", got.Name, *got.CurrentPeriodUsedBytes, used)
-			}
-		}
-		page := handlerData[handlerPage[nodeTrafficResponse]](t, f.request(t, "GET", "/nodes", "", 200))
-		if len(page.List) != len(nodes) {
-			t.Fatalf("expected %d nodes, got %d", len(nodes), len(page.List))
-		}
-		for _, item := range page.List {
-			check(item)
-		}
-		for _, node := range nodes {
-			path := fmt.Sprintf("/nodes/%d", node.ID)
-			check(handlerData[nodeTrafficResponse](t, f.request(t, "GET", path, "", 200)))
-		}
-	}
 	checkDashboard := func(currentNode uint, input, output int64) {
 		t.Helper()
 		stats := handlerData[service.DashboardStats](t, f.request(t, "GET", "/dashboard/stats", "", 200))
@@ -410,21 +406,21 @@ func TestNodeHTTPKeepsRelayTrafficOnOriginalNodeWhenExitMoves(t *testing.T) {
 	}
 
 	lastTunnel := newTunnel(original)
-	mustSucceed(tunnels.RecordRelayTraffic(lastTunnel, 10, 20, 10, 20, 90))
-	checkUsage(map[uint]uint64{original: 100})
+	mustSucceed(t, tunnels.RecordRelayTraffic(lastTunnel, 10, 20, 10, 20, 90))
+	f.checkNodeUsage(t, nodes, map[uint]uint64{original: 100})
 	removeTunnel(lastTunnel)
 	moveExit(destination)
-	checkUsage(map[uint]uint64{original: 100})
+	f.checkNodeUsage(t, nodes, map[uint]uint64{original: 100})
 	checkDashboard(destination, 40, 60)
 
 	lastTunnel = newTunnel(destination)
-	mustSucceed(rules.RecordExitRelayTraffic(exit.ID, fmt.Sprintf("relay-tunnel-%d", lastTunnel), 5, 8, 5, 8, 200))
-	checkUsage(map[uint]uint64{original: 100, destination: 13})
+	mustSucceed(t, rules.RecordExitRelayTraffic(exit.ID, fmt.Sprintf("relay-tunnel-%d", lastTunnel), 5, 8, 5, 8, 200))
+	f.checkNodeUsage(t, nodes, map[uint]uint64{original: 100, destination: 13})
 	removeTunnel(lastTunnel)
 	moveExit(original)
 	lastTunnel = newTunnel(original)
-	mustSucceed(rules.RecordExitRelayTraffic(exit.ID, fmt.Sprintf("relay-tunnel-%d", lastTunnel), 2, 3, 2, 3, 300))
-	checkUsage(map[uint]uint64{original: 105, destination: 13})
+	mustSucceed(t, rules.RecordExitRelayTraffic(exit.ID, fmt.Sprintf("relay-tunnel-%d", lastTunnel), 2, 3, 2, 3, 300))
+	f.checkNodeUsage(t, nodes, map[uint]uint64{original: 105, destination: 13})
 	checkDashboard(original, 47, 71)
 }
 

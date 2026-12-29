@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"yagp/pkg/logger"
 	"yagp/pkg/nodegrpc"
@@ -136,6 +137,65 @@ func TestGostResourceLifecycle(t *testing.T) {
 	}
 }
 
+func TestReplaceServiceUsesOneLookupAndRestoresTheExactPreviousConfig(t *testing.T) {
+	client, calls := controlFixture(t)
+	const path = "/config/services/shared"
+	const desired = `{"name":"shared","addr":":9000"}`
+	const previous = `{"name":"shared","addr":":8000","custom":{"option":true}}`
+	service := &ServiceConfig{Name: "shared", Addr: ":9000"}
+	calls <- gostCommand("GET", path, "", 200, `{"data":null}`)
+	calls <- gostCommand("POST", "/config/services", desired, 201, "")
+	if err := client.ReplaceService(service); err != nil {
+		t.Fatalf("create missing service: %v", err)
+	}
+
+	for _, code := range []int{http.StatusOK, http.StatusBadGateway} {
+		calls <- gostCommand("GET", path, "", 200, `{"data":`+previous+"}")
+		calls <- gostCommand("PUT", path, desired, 409, "")
+		calls <- gostCommand("PUT", path, previous, code, "")
+		err := client.ReplaceService(service)
+		if err == nil || !strings.Contains(err.Error(), "409") || strings.Contains(err.Error(), "502") != (code == http.StatusBadGateway) {
+			t.Fatalf("replace failed, rollback returned %d: %v", code, err)
+		}
+	}
+}
+
+func TestRelayAuthCompatibilityAndFailures(t *testing.T) {
+	client, calls := controlFixture(t)
+	const name = "relay-tunnel-1"
+	const path = nodegrpc.RelayAuthPathPrefix + name
+	for _, code := range []codes.Code{codes.InvalidArgument, codes.Unimplemented, codes.Unavailable} {
+		get := gostCommand("GET", path, "", 0, "")
+		put := gostCommand("PUT", path, `{"users":null}`, 0, "")
+		get.err = status.Error(code, "relay auth")
+		put.err = get.err
+		calls <- get
+		calls <- put
+		configured, readErr := client.RelayAuthConfigured(name)
+		writeErr := client.ConfigureRelayAuth(name, nodegrpc.RelayAuthConfig{})
+		wantRead, wantWrite := codes.OK, codes.Unimplemented
+		if code == codes.Unavailable {
+			wantRead, wantWrite = code, code
+		}
+		if configured || status.Code(readErr) != wantRead || status.Code(writeErr) != wantWrite {
+			t.Fatalf("%v: configured=%t, read=%v, write=%v", code, configured, readErr, writeErr)
+		}
+	}
+	for _, reply := range []controlCall{
+		gostCommand("GET", path, "", 503, ""),
+		gostCommand("GET", path, "", 200, "invalid JSON"),
+	} {
+		calls <- reply
+		if _, err := client.RelayAuthConfigured(name); err == nil {
+			t.Fatal("invalid status treated as an unconfigured relay")
+		}
+	}
+	calls <- gostCommand("PUT", path, `{"users":null}`, 503, "")
+	if err := client.ConfigureRelayAuth(name, nodegrpc.RelayAuthConfig{}); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Fatalf("rejected policy: %v", err)
+	}
+}
+
 func TestGostConfigAndForwardingBuilders(t *testing.T) {
 	client, calls := controlFixture(t)
 	path := "/config"
@@ -184,10 +244,18 @@ func TestGostConfigAndForwardingBuilders(t *testing.T) {
 		"tcp": BuildTCPForwardService, "udp": BuildUDPForwardService,
 	} {
 		svc := build("demo", 443, targets, "")
+		var metadata map[string]any
+		if protocol == "udp" {
+			metadata = map[string]any{"keepAlive": true, "ttl": "60s", "readBufferSize": 4096}
+		}
 		if svc.Addr != ":443" || svc.Handler.Type != "forward" || svc.Listener.Type != protocol ||
-			svc.Forwarder.Selector.Strategy != "round" || len(svc.Forwarder.Nodes) != 2 ||
-			svc.Forwarder.Nodes[1].Addr != targets[1] {
+			!reflect.DeepEqual(svc.Listener.Metadata, metadata) || len(svc.Forwarder.Nodes) != 2 ||
+			svc.Forwarder.Nodes[1].Name != "target-1" || svc.Forwarder.Nodes[1].Addr != targets[1] {
 			t.Fatalf("unexpected %s forwarding config: %+v", protocol, svc)
+		}
+		want := SelectorConfig{Strategy: "round", MaxFails: 3, FailTimeout: 30 * time.Second}
+		if got := *svc.Forwarder.Selector; got != want {
+			t.Fatalf("%s selector = %+v, want %+v", protocol, got, want)
 		}
 	}
 }

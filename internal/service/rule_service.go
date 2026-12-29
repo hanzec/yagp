@@ -742,25 +742,14 @@ func entranceServiceName(id uint) string {
 
 func (s *RuleService) provisionService(client *gost.Client, node *model.GostNode, rule *model.GostRule, chainID string, targets []string, mark uint32) error {
 	serviceName := entranceServiceName(rule.ID)
-	strategy := rule.Strategy
-	if strategy == "" || len(targets) == 1 {
-		strategy = "round"
-	}
-
 	var svc *gost.ServiceConfig
 	if rule.Protocol == model.RuleProtocolTransparent || rule.UseClashRuleset {
 		svc = gost.BuildMarkedTransparentRedirectService(serviceName, mark, transparentFiltering(rule))
-	} else if rule.Protocol == model.RuleProtocolTCP {
-		svc = gost.BuildTCPForwardService(serviceName, rule.ListenPort, targets, strategy)
+		svc.Addr = net.JoinHostPort(rule.ListenIP, strconv.Itoa(rule.ListenPort))
 	} else {
-		svc = gost.BuildUDPForwardService(serviceName, rule.ListenPort, targets, strategy)
+		svc = buildFixedIngressService(rule, serviceName, rule.ListenIP, rule.ListenPort, targets, rule.Strategy)
 	}
-	svc.Addr = net.JoinHostPort(rule.ListenIP, strconv.Itoa(rule.ListenPort))
-
-	// 如果有 Chain ID，则关联（用于隧道转发）
-	if chainID != "" {
-		svc.Handler.Chain = chainID
-	}
+	svc.Handler.Chain = chainID
 
 	// 配置观察器
 	if err := s.setupRuleObserver(client, rule, svc); err != nil {

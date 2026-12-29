@@ -1,7 +1,6 @@
 package gost
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +13,7 @@ import (
 )
 
 func (c *Client) Service(name string) (*ServiceConfig, error) {
-	raw, err := c.resource("/config/services/" + name)
+	raw, err := c.resource(serviceResource.path + "/" + name)
 	if err != nil || len(raw) == 0 {
 		return nil, err
 	}
@@ -27,14 +26,13 @@ func (c *Client) Service(name string) (*ServiceConfig, error) {
 
 // ReplaceService restores the prior listener if Gost closes it before a failed replacement.
 func (c *Client) ReplaceService(service *ServiceConfig) error {
-	path := "/config/services/" + service.Name
+	path := serviceResource.path + "/" + service.Name
 	raw, err := c.resource(path)
 	if err != nil {
 		return err
 	}
 	if len(raw) == 0 {
-		_, err = c.EnsureService(service)
-		return err
+		return c.createResource(serviceResource, service)
 	}
 	if err := c.writeTunnelResource(http.MethodPut, path, service); err != nil {
 		return errors.Join(err, c.writeTunnelResource(http.MethodPut, path, raw))
@@ -56,14 +54,13 @@ func (c *Client) EnsureRelayAuther(name, address, token string) error {
 
 func (c *Client) ConfigureRelayAuth(name string, policy nodegrpc.RelayAuthConfig) error {
 	path := nodegrpc.RelayAuthPathPrefix + name
-	resp, err := c.doRequestContext(context.Background(), http.MethodPut, path, policy)
+	resp, err := c.doRequest(http.MethodPut, path, policy)
 	if err != nil {
 		if status.Code(err) == codes.InvalidArgument || status.Code(err) == codes.Unimplemented {
 			return status.Error(codes.Unimplemented, "shared Relay authentication unavailable")
 		}
 		return err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("更新共享 Relay 认证失败（HTTP %d）", resp.StatusCode)
 	}
@@ -78,12 +75,11 @@ func (c *Client) RelayAuthConfigured(name string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return false, fmt.Errorf("查询共享 Relay 认证失败（HTTP %d）", resp.StatusCode)
 	}
 	var result nodegrpc.RelayAuthStatus
-	err = json.NewDecoder(resp.Body).Decode(&result)
+	err = json.Unmarshal(resp.Body, &result)
 	return result.Configured, err
 }
 
@@ -106,7 +102,6 @@ func (c *Client) writeTunnelResource(method, path string, config any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("更新 Gost 隧道资源失败（HTTP %d）", resp.StatusCode)
 	}

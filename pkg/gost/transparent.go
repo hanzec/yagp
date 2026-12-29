@@ -68,7 +68,6 @@ func (c *Client) ensureTransparentChain(source, name string, mark uint32, bypass
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return fmt.Errorf("创建 Gost 透明分流链失败（HTTP %d）", resp.StatusCode)
 	}

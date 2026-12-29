@@ -25,7 +25,7 @@ func openRepositoryDB(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = raw.Close() })
-	mustPersist(t, db.AutoMigrate(&model.GostNode{}, &model.GostRule{}, &model.GostTunnel{}, &model.ExitRelayHistory{}, &model.OperationLog{}, &model.SystemConfig{}))
+	mustPersist(t, db.AutoMigrate(&model.GostNode{}, &model.GostRule{}, &model.GostTunnel{}, &model.TunnelGroup{}, &model.ExitRelayHistory{}, &model.OperationLog{}, &model.SystemConfig{}))
 	return db
 }
 
@@ -179,8 +179,8 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	}
 	tunnel := model.GostTunnel{Name: "relay", EntryNodeID: entry.ID, ExitNodeID: exit.ID}
 	other := model.GostTunnel{Name: "other relay", EntryNodeID: third.ID, ExitNodeID: exit.ID}
-	mustPersist(t, tunnels.Create(&tunnel))
-	mustPersist(t, tunnels.Create(&other))
+	mustPersist(t, db.Create(&tunnel).Error)
+	mustPersist(t, db.Create(&other).Error)
 	tunnel.Remark = "persisted"
 	mustPersist(t, tunnels.Update(&tunnel, false))
 	mustPersist(t, tunnels.UpdateFields(&tunnel, tunnel.ID, map[string]any{
@@ -264,8 +264,7 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	}
 
 	mustPersist(t, rules.StopByNodeID(entry.ID))
-	mustPersist(t, rules.StopByTunnelIDs(nil))
-	mustPersist(t, rules.StopByTunnelIDs([]uint{tunnel.ID}))
+	mustPersist(t, rules.StopByTunnelNodeID(entry.ID))
 	mustPersist(t, tunnels.StopByNodeID(entry.ID))
 	ruleSummary, err := rules.Summary()
 	mustPersist(t, err)
@@ -302,6 +301,46 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	}
 }
 
+func TestStopByTunnelNodeIDScopesRunningRulesWithoutLoadingTunnels(t *testing.T) {
+	db := openRepositoryDB(t)
+	nodes := []model.GostNode{{Name: "offline"}, {Name: "a"}, {Name: "b"}}
+	mustPersist(t, db.Create(&nodes).Error)
+	offline, a, b := nodes[0].ID, nodes[1].ID, nodes[2].ID
+	tunnels := []model.GostTunnel{
+		{Name: "entry", EntryNodeID: offline, ExitNodeID: a},
+		{Name: "exit", EntryNodeID: a, ExitNodeID: offline},
+		{Name: "unrelated", EntryNodeID: a, ExitNodeID: b},
+		{Name: "deleted", EntryNodeID: offline, ExitNodeID: b},
+	}
+	mustPersist(t, db.Create(&tunnels).Error)
+	var rules []model.GostRule
+	for i := range tunnels {
+		rules = append(rules, model.GostRule{
+			Name: tunnels[i].Name, TunnelID: &tunnels[i].ID, Type: model.RuleTypeTunnel, Status: model.RuleStatusRunning,
+		})
+	}
+	rules = append(rules, model.GostRule{Name: "failed", TunnelID: &tunnels[0].ID, Type: model.RuleTypeTunnel, Status: model.RuleStatusError})
+	mustPersist(t, db.Create(&rules).Error)
+	mustPersist(t, db.Delete(&tunnels[3]).Error)
+
+	reads := 0
+	mustPersist(t, db.Callback().Query().After("gorm:query").Register("test:count_reads", func(tx *gorm.DB) {
+		if !tx.DryRun {
+			reads++
+		}
+	}))
+	mustPersist(t, NewRuleRepository(db).StopByTunnelNodeID(offline))
+	if reads != 0 {
+		t.Fatalf("stopping tunnel rules issued %d separate reads", reads)
+	}
+	var got []model.RuleStatus
+	mustPersist(t, db.Model(&model.GostRule{}).Order("id").Pluck("status", &got).Error)
+	want := []model.RuleStatus{model.RuleStatusStopped, model.RuleStatusStopped, model.RuleStatusRunning, model.RuleStatusRunning, model.RuleStatusError}
+	if !slices.Equal(got, want) {
+		t.Fatalf("rule statuses = %v, want %v", got, want)
+	}
+}
+
 func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 	db := openRepositoryDB(t)
 	nodes, tunnels, rules, logs := NewNodeRepository(db), NewTunnelRepository(db), NewRuleRepository(db), NewOperationLogRepository(db)
@@ -319,7 +358,8 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 		t.Fatalf("node name uniqueness: exists %t, excluding owner %t", exists, excluding)
 	}
 	tunnel := model.GostTunnel{Name: "relay", EntryNodeID: old.ID, ExitNodeID: newer.ID}
-	mustPersist(t, tunnels.Create(&tunnel))
+	_, err = tunnels.AddGroupConnection(&tunnel, nil)
+	mustPersist(t, err)
 	rule := model.GostRule{Name: "direct", NodeID: &old.ID, ListenPort: 9000}
 	mustPersist(t, rules.Create(&rule))
 	for _, log := range []model.OperationLog{
@@ -331,18 +371,11 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 	}
 	page, total, err := nodes.List(&QueryOption{
 		Conditions: map[string]any{"status = ?": model.NodeStatusOnline, "port BETWEEN ? AND ?": []any{39110, 39111}},
-		Orders:     []string{"name ASC"},
-		Preloads:   []string{"Rules"},
 		Pagination: &Pagination{Page: 2, PageSize: 1},
 	}, "")
 	mustPersist(t, err)
-	if total != 2 || len(page) != 1 || page[0].ID != newer.ID {
+	if total != 2 || len(page) != 1 || page[0].ID != old.ID {
 		t.Fatalf("filtered pagination should count matches before LIMIT: %+v, %d", page, total)
-	}
-	page, _, err = nodes.List(&QueryOption{Preloads: []string{"Rules"}, Orders: []string{"id ASC"}}, "")
-	mustPersist(t, err)
-	if len(page) != 3 || page[0].ID != old.ID || len(page[0].Rules) != 1 || page[0].Rules[0].ID != rule.ID {
-		t.Fatalf("explicit preloads: %+v", page)
 	}
 	defaults := &Pagination{}
 	recent, logCount, err := logs.List(&QueryOption{Conditions: map[string]any{"username = ?": "alice"}, Pagination: defaults})
@@ -358,10 +391,11 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 	}
 	rulePage, ruleTotal, err := rules.List(nil, 0)
 	mustPersist(t, err)
-	tunnelPage, tunnelTotal, err := tunnels.List(nil)
+	tunnelPage, tunnelTotal, err := tunnels.ListGroups(nil)
 	mustPersist(t, err)
 	if ruleTotal != 1 || len(rulePage) != 1 || rulePage[0].Node == nil || rulePage[0].Node.ID != old.ID ||
-		tunnelTotal != 1 || len(tunnelPage) != 1 || tunnelPage[0].EntryNode == nil || tunnelPage[0].EntryNode.ID != old.ID {
+		tunnelTotal != 1 || len(tunnelPage) != 1 || len(tunnelPage[0].Connections) != 1 ||
+		tunnelPage[0].Connections[0].EntryNode == nil || tunnelPage[0].Connections[0].EntryNode.ID != old.ID {
 		t.Fatalf("default lists did not preload relations: %+v and %+v", rulePage, tunnelPage)
 	}
 	mustPersist(t, nodes.Delete(offline.ID))
@@ -375,27 +409,27 @@ func TestRepositoryListPaginationAndQueryErrors(t *testing.T) {
 		t.Fatalf("node counts after removal: %+v", nodeSummary)
 	}
 
-	for _, opt := range []*QueryOption{
-		{Conditions: map[string]any{"unknown_column = ?": "bad filter"}},
-		{Preloads: []string{"UnknownRelation"}},
-	} {
-		if _, _, err := nodes.List(opt, ""); err == nil {
-			t.Fatalf("node list silently ignored a query error: %+v", opt)
-		}
-		if _, _, err := rules.List(opt, 0); err == nil {
-			t.Fatalf("rule list silently ignored a query error: %+v", opt)
-		}
-		if _, _, err := tunnels.List(opt); err == nil {
-			t.Fatalf("tunnel list silently ignored a query error: %+v", opt)
-		}
-		if _, _, err := logs.List(opt); err == nil {
-			t.Fatalf("log list silently ignored a query error: %+v", opt)
-		}
+	opt := &QueryOption{Conditions: map[string]any{"unknown_column = ?": "bad filter"}}
+	if _, _, err := nodes.List(opt, ""); err == nil {
+		t.Fatal("node list silently ignored a query error")
+	}
+	if _, _, err := rules.List(opt, 0); err == nil {
+		t.Fatal("rule list silently ignored a query error")
+	}
+	if _, _, err := tunnels.ListGroups(opt); err == nil {
+		t.Fatal("tunnel list silently ignored a query error")
+	}
+	if _, _, err := logs.List(opt); err == nil {
+		t.Fatal("log list silently ignored a query error")
 	}
 	if _, err := nodes.FindByIDWithRelations(offline.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("absent node with relations: %v", err)
 	}
-	mustPersist(t, db.Migrator().DropTable(&model.GostNode{}, &model.GostRule{}))
+	mustPersist(t, db.Migrator().DropTable(&model.GostNode{}))
+	if _, _, err := rules.List(nil, 0); err == nil {
+		t.Fatal("rule list silently ignored an error loading its node")
+	}
+	mustPersist(t, db.Migrator().DropTable(&model.GostRule{}))
 	if _, err := nodes.ExistsByName("alpha"); err == nil {
 		t.Fatal("node uniqueness check hid storage failure")
 	}

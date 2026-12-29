@@ -122,8 +122,9 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 	exit.Name, entry.IPv4 = "exit", "192.0.2.3"
 	saveServiceFixtures(t, db, &entry, &exit)
 	tunnel := model.GostTunnel{Name: "relay", EntryNodeID: entry.ID, ExitNodeID: exit.ID, RelayPort: 8443}
-	saveServiceFixtures(t, db, &tunnel)
 	tunnels := NewTunnelService(db)
+	_, err := tunnels.tunnelRepo.AddGroupConnection(&tunnel, nil)
+	requireServiceError(t, err, nil)
 	start := func(want error) {
 		t.Helper()
 		requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), want)
@@ -140,7 +141,7 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 	start(bizerrors.ErrExitNodeOffline)
 	updateServiceFields(t, db, &exit, map[string]any{"status": model.NodeStatusOnline})
 
-	_, err := tunnels.UpdateAllowlist(ctx, tunnel.ID, []uint{entry.ID}, testAdmin, testIP, testAgent)
+	_, err = tunnels.UpdateGroupAllowlist(ctx, tunnel.GroupID, []uint{entry.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	for _, command := range []string{"GET /config", "POST /config/admissions"} {
 		exitRemote.rejectCommand(command, http.StatusServiceUnavailable)

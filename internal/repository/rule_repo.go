@@ -78,38 +78,13 @@ func (r *RuleRepository) FindByID(id uint) (*model.GostRule, error) {
 
 // List 查询规则列表
 func (r *RuleRepository) List(opt *QueryOption, entryNodeID uint) ([]model.GostRule, int64, error) {
-	var rules []model.GostRule
-	var total int64
-
 	db := r.DB.Model(&model.GostRule{})
 	if entryNodeID != 0 {
 		db = r.onEntryNode(entryNodeID)
 	}
 
-	// 应用条件过滤
-	db = ApplyConditions(db, opt)
-
-	// 统计总数（包含过滤条件）
-	if err := db.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
-	// 预加载节点和隧道
 	db = db.Preload("Node").Preload("Tunnel").Preload("Tunnel.EntryNode").Preload("Tunnel.ExitNode")
-
-	// 默认按创建时间倒序
-	if opt == nil || len(opt.Orders) == 0 {
-		db = db.Order("created_at DESC")
-	}
-
-	// 应用分页
-	db = ApplyPagination(db, opt)
-
-	if err := db.Find(&rules).Error; err != nil {
-		return nil, 0, err
-	}
-
-	return rules, total, nil
+	return listPage[model.GostRule](db, opt)
 }
 
 func (r *RuleRepository) onEntryNode(nodeID uint) *gorm.DB {
@@ -215,12 +190,11 @@ func (r *RuleRepository) UpdateTrafficSample(id uint, delta, observed model.Obse
 	return result.Error
 }
 
-// StopByTunnelIDs 停止指定隧道列表关联的所有规则
-func (r *RuleRepository) StopByTunnelIDs(tunnelIDs []uint) error {
-	if len(tunnelIDs) == 0 {
-		return nil
-	}
+// StopByTunnelNodeID 停止以指定节点为入口或出口的隧道所关联的运行中规则。
+func (r *RuleRepository) StopByTunnelNodeID(nodeID uint) error {
+	tunnels := r.DB.Model(&model.GostTunnel{}).Select("id").
+		Where("entry_node_id = ? OR exit_node_id = ?", nodeID, nodeID)
 	return r.DB.Model(&model.GostRule{}).
-		Where("tunnel_id IN ? AND status = ?", tunnelIDs, model.RuleStatusRunning).
+		Where("tunnel_id IN (?) AND status = ?", tunnels, model.RuleStatusRunning).
 		Update("status", model.RuleStatusStopped).Error
 }

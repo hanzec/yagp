@@ -184,7 +184,7 @@ func TestEndpointTunnelAppliesAndRemovesBothNodeConfigs(t *testing.T) {
 	if addr, _ := entryRemote.chain(chain.Name).TunnelRelayAddress(); addr != "10.11.12.13:10789" {
 		t.Fatalf("unmapped exit chain address = %q", addr)
 	}
-	requireServiceError(t, tunnels.Delete(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), nil)
 	requireServiceError(t, rules.Delete(source.ID, testAdmin, testIP, testAgent), nil)
 }
 
@@ -202,7 +202,7 @@ func TestEndpointTunnelRetainsLinkForRetryIfNodeCannotSave(t *testing.T) {
 	svc := NewTunnelService(db)
 	_, err := svc.Create(&dto.CreateTunnelReq{Name: "retry", EntryRuleID: entryRule.ID, ExitRuleID: exitRule.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelEndpointSave)
-	rows, _, err := svc.List(&dto.TunnelListReq{})
+	rows, _, err := svc.ListGroups(&dto.TunnelListReq{})
 	requireServiceError(t, err, nil)
 	if len(rows) != 1 || rows[0].Status != model.TunnelStatusError {
 		t.Fatalf("failed save should retain one retryable link, got %v", rows)
@@ -218,7 +218,7 @@ func TestEndpointTunnelRetainsLinkForRetryIfNodeCannotSave(t *testing.T) {
 	_, err = svc.Update(rows[0].ID, &dto.UpdateTunnelReq{Name: "retry", EntryRuleID: entryRule.ID, ExitRuleID: exitRule.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	requireServiceError(t, svc.Start(rows[0].ID, testAdmin, testIP, testAgent), nil)
-	requireServiceError(t, svc.Delete(rows[0].ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, svc.DeleteGroup(rows[0].ID, testAdmin, testIP, testAgent), nil)
 }
 
 func TestEndpointTunnelRetriesEntranceCleanupAfterFailedFirstSave(t *testing.T) {
@@ -246,7 +246,7 @@ func TestEndpointTunnelRetriesEntranceCleanupAfterFailedFirstSave(t *testing.T) 
 
 			// Reload through a new service, as a later request or panel restart would.
 			svc = NewTunnelService(db)
-			rows, _, err := svc.List(&dto.TunnelListReq{})
+			rows, _, err := svc.ListGroups(&dto.TunnelListReq{})
 			requireServiceError(t, err, nil)
 			if len(rows) != 1 || rows[0].Status != model.TunnelStatusError {
 				t.Fatalf("failed rollback should retain one retryable tunnel: %+v", rows)
@@ -271,7 +271,7 @@ func TestEndpointTunnelRetriesEntranceCleanupAfterFailedFirstSave(t *testing.T) 
 			case "stop":
 				requireServiceError(t, svc.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
 			case "delete":
-				requireServiceError(t, svc.Delete(tunnel.ID, testAdmin, testIP, testAgent), nil)
+				requireServiceError(t, svc.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), nil)
 			case "start":
 				requireServiceError(t, svc.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
 				current, err := svc.GetByID(tunnel.ID)

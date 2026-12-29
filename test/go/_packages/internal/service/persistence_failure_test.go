@@ -42,13 +42,14 @@ func TestServicePropagatesDatabaseReadFailures(t *testing.T) {
 		saveServiceFixtures(t, db, &node, &exit)
 		tunnel := model.GostTunnel{Name: "relay", EntryNodeID: node.ID, ExitNodeID: exit.ID}
 		saveServiceFixtures(t, db, &tunnel)
+		requireServiceError(t, repository.MigrateTunnelGroups(db), nil)
 		requireServiceError(t, db.Migrator().DropTable(&model.GostRule{}), nil)
 		s := NewRuleService(db)
 		_, createErr := s.Create(&dto.CreateRuleReq{Type: "forward", NodeID: &node.ID}, testAdmin, testIP, testAgent)
 		_, getErr := s.GetByID(1)
 		_, updateErr := s.Update(1, &dto.UpdateRuleReq{Name: "renamed"}, testAdmin, testIP, testAgent)
 		deleteErr := s.Delete(1, testAdmin, testIP, testAgent)
-		tunnelErr := NewTunnelService(db).Delete(tunnel.ID, testAdmin, testIP, testAgent)
+		tunnelErr := NewTunnelService(db).DeleteGroup(tunnel.ID, testAdmin, testIP, testAgent)
 		_, statsErr := NewStatsService(db).GetDashboardStats()
 		observerErr := NewObserverService(db).RecordTraffic(ctx, node.ID, []TrafficSample{{RuleID: 1}})
 		for _, err := range []error{createErr, getErr, updateErr, deleteErr, tunnelErr, statsErr, observerErr} {
@@ -65,7 +66,7 @@ func TestServicePropagatesDatabaseReadFailures(t *testing.T) {
 		_, createErr := s.Create(&dto.CreateTunnelReq{EntryNodeID: node.ID, ExitNodeID: exit.ID}, testAdmin, testIP, testAgent)
 		_, getErr := s.GetByID(1)
 		_, updateErr := s.Update(1, &dto.UpdateTunnelReq{Name: "renamed"}, testAdmin, testIP, testAgent)
-		deleteErr := s.Delete(1, testAdmin, testIP, testAgent)
+		deleteErr := s.DeleteGroup(1, testAdmin, testIP, testAgent)
 		id := uint(1)
 		_, ruleErr := NewRuleService(db).Create(&dto.CreateRuleReq{Type: "tunnel", TunnelID: &id}, testAdmin, testIP, testAgent)
 		_, statsErr := NewStatsService(db).GetDashboardStats()
@@ -82,6 +83,7 @@ func TestServiceDoesNotAuditRejectedDatabaseWrites(t *testing.T) {
 	rule := model.GostRule{Name: "forward", NodeID: &node.ID, ListenPort: 8080}
 	tunnel := model.GostTunnel{Name: "relay", EntryNodeID: node.ID, ExitNodeID: exit.ID}
 	saveServiceFixtures(t, db, &rule, &tunnel)
+	requireServiceError(t, repository.MigrateTunnelGroups(db), nil)
 	for _, table := range []string{"nodes", "rules", "tunnels"} {
 		for _, event := range []string{"INSERT", "UPDATE"} {
 			sql := fmt.Sprintf("CREATE TRIGGER reject_%s_%s BEFORE %s ON %s BEGIN SELECT RAISE(ABORT, 'test write rejected'); END", table, event, event, table)
@@ -97,7 +99,7 @@ func TestServiceDoesNotAuditRejectedDatabaseWrites(t *testing.T) {
 	deleteRule := rules.Delete(rule.ID, testAdmin, testIP, testAgent)
 	_, createTunnel := tunnels.Create(&dto.CreateTunnelReq{Name: "new tunnel", EntryNodeID: node.ID, ExitNodeID: exit.ID}, testAdmin, testIP, testAgent)
 	_, updateTunnel := tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "renamed"}, testAdmin, testIP, testAgent)
-	deleteTunnel := tunnels.Delete(tunnel.ID, testAdmin, testIP, testAgent)
+	deleteTunnel := tunnels.DeleteGroup(tunnel.ID, testAdmin, testIP, testAgent)
 	for _, err := range []error{createNode, updateNode, issueToken, createRule, updateRule, deleteRule, createTunnel, updateTunnel, deleteTunnel} {
 		requireWriteRejected(t, err)
 	}

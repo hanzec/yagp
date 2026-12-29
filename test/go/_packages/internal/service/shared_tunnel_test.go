@@ -105,7 +105,10 @@ func TestEndpointTunnelsShareAnExitRelay(t *testing.T) {
 	}
 	requireServiceError(t, db.Model(&model.GostNode{}).Where("id = ?", second.ID).Update("ipv4", "").Error, nil)
 	secondChain := secondRemote.chain(right.ChainID)
-	requireServiceError(t, tunnels.Delete(left.ID, testAdmin, testIP, testAgent), nil)
+	if left.GroupID == right.GroupID {
+		t.Fatal("independent entrances sharing only an exit must stay in separate groups")
+	}
+	requireServiceError(t, tunnels.DeleteGroup(left.GroupID, testAdmin, testIP, testAgent), nil)
 	right = loadSharedTunnel(t, tunnels, right.ID)
 	requireRunningTunnelRelay(t, right, secondRemote, "198.51.100.21:18443")
 	if right.ServiceID != relay.Name || !reflect.DeepEqual(secondRemote.chain(right.ChainID), secondChain) {

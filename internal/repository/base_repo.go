@@ -16,9 +16,8 @@ func NewBaseRepository(db *gorm.DB) *BaseRepository {
 
 // Pagination 分页参数
 type Pagination struct {
-	Page     int   `json:"page"`
-	PageSize int   `json:"pageSize"`
-	Total    int64 `json:"total"`
+	Page     int `json:"page"`
+	PageSize int `json:"pageSize"`
 }
 
 // GetOffset 获取偏移量
@@ -37,10 +36,21 @@ func (p *Pagination) GetOffset() int {
 
 // QueryOption 查询选项
 type QueryOption struct {
-	Preloads   []string       // 预加载关联
-	Orders     []string       // 排序
 	Conditions map[string]any // 条件过滤
 	Pagination *Pagination    // 分页
+}
+
+func listPage[T any](db *gorm.DB, opt *QueryOption) ([]T, int64, error) {
+	db = ApplyConditions(db, opt)
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	var rows []T
+	if err := ApplyPagination(db, opt).Order("created_at DESC").Find(&rows).Error; err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
 }
 
 // ApplyConditions 应用查询条件(不包含分页)
@@ -49,24 +59,12 @@ func ApplyConditions(db *gorm.DB, opt *QueryOption) *gorm.DB {
 		return db
 	}
 
-	// 预加载关联
-	for _, preload := range opt.Preloads {
-		db = db.Preload(preload)
-	}
-
-	// 条件过滤
 	for key, value := range opt.Conditions {
-		// 如果 value 是切片类型,需要展开参数
-		if slice, ok := value.([]interface{}); ok {
+		if slice, ok := value.([]any); ok {
 			db = db.Where(key, slice...)
 		} else {
 			db = db.Where(key, value)
 		}
-	}
-
-	// 排序
-	for _, order := range opt.Orders {
-		db = db.Order(order)
 	}
 
 	return db
@@ -78,8 +76,7 @@ func ApplyPagination(db *gorm.DB, opt *QueryOption) *gorm.DB {
 		return db
 	}
 
-	db = db.Offset(opt.Pagination.GetOffset()).Limit(opt.Pagination.PageSize)
-	return db
+	return db.Offset(opt.Pagination.GetOffset()).Limit(opt.Pagination.PageSize)
 }
 
 // UpdateField 更新单个字段

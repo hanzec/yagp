@@ -10,22 +10,15 @@ import (
 )
 
 func TestGostStatusMapping(t *testing.T) {
-	for _, test := range []struct {
-		state  string
-		rule   model.RuleStatus
-		tunnel model.TunnelStatus
-	}{
-		{"ready", model.RuleStatusRunning, model.TunnelStatusRunning},
-		{"running", model.RuleStatusRunning, model.TunnelStatusRunning},
-		{"failed", model.RuleStatusError, model.TunnelStatusError},
-		{"stopped", model.RuleStatusStopped, model.TunnelStatusStopped},
-		{"unknown", model.RuleStatusStopped, model.TunnelStatusStopped},
+	for state, want := range map[string]model.RuleStatus{
+		"ready":   model.RuleStatusRunning,
+		"running": model.RuleStatusRunning,
+		"failed":  model.RuleStatusError,
+		"stopped": model.RuleStatusStopped,
+		"unknown": model.RuleStatusStopped,
 	} {
-		if got := GostStateToRuleStatus(test.state); got != test.rule {
-			t.Errorf("rule %q = %q, want %q", test.state, got, test.rule)
-		}
-		if got := GostStateToTunnelStatus(test.state); got != test.tunnel {
-			t.Errorf("tunnel %q = %q, want %q", test.state, got, test.tunnel)
+		if got := GostStateToRuleStatus(state); got != want {
+			t.Errorf("rule %q = %q, want %q", state, got, want)
 		}
 	}
 }

@@ -3,7 +3,6 @@ package gost
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 )
@@ -44,10 +43,8 @@ func (c *Client) UpdateTunnelRelayHost(chainName, host string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return false, fmt.Errorf("更新 Gost 转发链失败: %s", body)
+		return false, fmt.Errorf("更新 Gost 转发链失败: %s", resp.Body)
 	}
 	return true, nil
 }

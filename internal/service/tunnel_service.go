@@ -186,73 +186,6 @@ func (s *TunnelService) prepareConnectionUpdate(id uint, req *dto.UpdateTunnelRe
 	return tunnel, nil
 }
 
-// UpdateAllowlist 只更新白名单，运行中的隧道会在下一轮同步应用。
-func (s *TunnelService) UpdateAllowlist(ctx context.Context, id uint, nodeIDs []uint, username, ip, userAgent string) (*model.GostTunnel, error) {
-	tunnel, err := s.GetByID(id)
-	if err != nil {
-		return nil, err
-	}
-	nodeIDs, err = s.allowlist.validateNodeIDs(ctx, nodeIDs)
-	if err != nil {
-		return nil, err
-	}
-	tunnel.AllowlistNodeIDs = nodeIDs
-	tunnel.AutoAllowlist = false
-	if err := s.tunnelRepo.UpdateAllowlist(ctx, tunnel); err != nil {
-		return nil, err
-	}
-	s.logService.Record(username, model.ActionUpdate, model.ResourceTypeTunnel, id,
-		fmt.Sprintf("更新隧道 IP 白名单: %s", tunnel.Name), ip, userAgent)
-	return tunnel, nil
-}
-
-// Delete 删除隧道
-// 如果有规则正在使用此隧道，不允许删除
-func (s *TunnelService) Delete(id uint, username, ip, userAgent string) error {
-	endpointTunnelRuntime.Lock()
-	defer endpointTunnelRuntime.Unlock()
-	tunnel, err := s.tunnelRepo.FindByID(id)
-	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.ErrTunnelNotFound
-		}
-		return err
-	}
-
-	// 检查是否有规则正在使用此隧道
-	hasRules, err := s.tunnelRepo.HasRules(id)
-	if err != nil {
-		return err
-	}
-	if hasRules {
-		return errors.ErrTunnelHasRules
-	}
-
-	// Retained runtime identities also need cleanup after a failed start or node disconnect.
-	if tunnel.Status != model.TunnelStatusStopped || tunnel.ServiceID != "" || tunnel.ChainID != "" {
-		if err = s.stop(id, username, ip, userAgent); err != nil {
-			return err
-		}
-	}
-
-	// 删除隧道
-	if err = s.tunnelRepo.Delete(id); err != nil {
-		return err
-	}
-
-	s.logService.Record(
-		username,
-		model.ActionDelete,
-		model.ResourceTypeTunnel,
-		id,
-		fmt.Sprintf("删除隧道: %s", tunnel.Name),
-		ip,
-		userAgent)
-
-	logger.Infof("删除隧道成功: %s", tunnel.Name)
-	return nil
-}
-
 // GetByID 获取隧道详情
 func (s *TunnelService) GetByID(id uint) (*model.GostTunnel, error) {
 	tunnel, err := s.tunnelRepo.FindByID(id)
@@ -266,39 +199,6 @@ func (s *TunnelService) GetByID(id uint) (*model.GostTunnel, error) {
 		tunnel.EntryRule, tunnel.ExitRule = tunnel.EntryRule.WithAppliedEndpoint(), tunnel.ExitRule.WithAppliedEndpoint()
 	}
 	return tunnel, nil
-}
-
-// List 获取隧道列表
-func (s *TunnelService) List(req *dto.TunnelListReq) ([]model.GostTunnel, int64, error) {
-	req.SetDefaults()
-
-	opt := &repository.QueryOption{
-		Pagination: &repository.Pagination{
-			Page:     req.Page,
-			PageSize: req.PageSize,
-		},
-		Conditions: make(map[string]any),
-	}
-
-	if req.NodeID > 0 {
-		opt.Conditions["entry_node_id = ? OR exit_node_id = ?"] = []interface{}{req.NodeID, req.NodeID}
-	}
-	if req.Status != "" {
-		opt.Conditions["status = ?"] = req.Status
-	}
-	if req.Keyword != "" {
-		opt.Conditions["name LIKE ?"] = []interface{}{
-			"%" + req.Keyword + "%",
-		}
-	}
-
-	tunnels, total, err := s.tunnelRepo.List(opt)
-	for i := range tunnels {
-		if tunnels[i].Status == model.TunnelStatusRunning {
-			tunnels[i].EntryRule, tunnels[i].ExitRule = tunnels[i].EntryRule.WithAppliedEndpoint(), tunnels[i].ExitRule.WithAppliedEndpoint()
-		}
-	}
-	return tunnels, total, err
 }
 
 // Start 启动隧道
