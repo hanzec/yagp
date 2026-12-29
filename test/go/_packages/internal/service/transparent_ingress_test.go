@@ -27,7 +27,7 @@ func newOriginalTargetTestTunnel(t *testing.T) *transparentTestTunnel {
 func TestTransparentIngressForwardsAllOriginalTargetsWithoutRuleset(t *testing.T) {
 	f := newOriginalTargetTestTunnel(t)
 	requireServiceError(t, f.start(), nil)
-	stored, err := f.service.GetByID(f.tunnel.ID)
+	stored, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	for _, name := range []string{entranceServiceName(f.source.ID), dockerEntranceServiceName(f.source.ID)} {
 		svc := f.entryNode.service(name)
@@ -52,7 +52,7 @@ func TestTransparentIngressForwardsAllOriginalTargetsWithoutRuleset(t *testing.T
 		t.Fatal("original-target redirect did not follow the saved listener lifecycle")
 	}
 	base, marked := f.entryNode.chain(stored.ChainID), f.entryNode.chain(clashTunnelChainName(stored.ID))
-	NewRuleSyncService(f.db).syncTunnels(utils.GetGostClient(&f.entry), f.entry.ID, []model.GostTunnel{*stored}, []gost.ChainConfig{base, marked},
+	NewRuleSyncService(f.db).syncTunnels(utils.GetGostClient(&f.entry), f.entry.ID, stored.Connections, []gost.ChainConfig{base, marked},
 		map[uint]*model.GostNode{f.exit.ID: {Address: "198.51.100.99"}})
 	_, _, host := f.entryNode.redirectStatus()
 	if host != "198.51.100.99" {
@@ -180,22 +180,22 @@ func TestLegacyEndpointTunnelStoresOriginalTargetPolicy(t *testing.T) {
 	f.source.Protocol, f.source.UseClashRuleset = model.RuleProtocolTransparent, false
 	requireServiceError(t, f.db.Model(&f.source).Select("Protocol", "UseClashRuleset").Updates(&f.source).Error, nil)
 	requireServiceError(t, f.service.DeleteGroup(f.tunnel.GroupID, testAdmin, testIP, testAgent), nil)
-	tunnel, err := f.service.Create(&dto.CreateTunnelReq{Name: "legacy selected endpoints", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID,
+	tunnel, err := f.service.CreateGroup(&dto.CreateTunnelReq{Name: "legacy selected endpoints", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID,
 		UseOriginalTarget: true, ManualDomains: []string{"Selected.Example."}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	f.tunnel = *tunnel
+	f.tunnel = *tunnel.GostTunnel
 	if !tunnel.UseOriginalTarget || !slices.Equal(tunnel.ManualDomains, []string{"selected.example"}) || tunnel.EntryRule.UseOriginalTarget {
 		t.Fatalf("legacy endpoint tunnel did not own the normalized policy: %+v", tunnel)
 	}
 	requireServiceError(t, f.stop(), nil)
-	_, err = f.service.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "rename", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID}, testAdmin, testIP, testAgent)
+	_, err = f.service.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "rename", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	stored, err := f.service.GetByID(tunnel.ID)
+	stored, err := f.service.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if !stored.UseOriginalTarget || !slices.Equal(stored.ManualDomains, []string{"selected.example"}) {
 		t.Fatalf("omitted policy values were cleared: %+v", stored)
 	}
-	_, err = f.service.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "all original targets", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID,
+	_, err = f.service.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "all original targets", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID,
 		ManualDomains: []string{}, RulesetIDs: []uint{}}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	requireServiceError(t, f.start(), nil)

@@ -170,6 +170,13 @@ func (r *TunnelRepository) MergeGroup(source *model.TunnelGroup, connection *mod
 	})
 }
 
+func (r *TunnelRepository) GroupHasRules(groupID uint) (bool, error) {
+	connections := r.DB.Model(&model.GostTunnel{}).Select("id").Where("group_id = ?", groupID)
+	var exists int
+	err := r.DB.Model(&model.GostRule{}).Select("1").Where("tunnel_id IN (?)", connections).Limit(1).Scan(&exists).Error
+	return exists != 0, err
+}
+
 func (r *TunnelRepository) DeleteGroup(group *model.TunnelGroup) error {
 	return r.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("group_id = ?", group.ID).Delete(&model.GostTunnel{}).Error; err != nil {

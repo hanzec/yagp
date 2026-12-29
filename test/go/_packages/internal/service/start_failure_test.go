@@ -127,7 +127,7 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 	requireServiceError(t, err, nil)
 	start := func(want error) {
 		t.Helper()
-		requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), want)
+		requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), want)
 	}
 	updateServiceFields(t, db, &tunnel, map[string]any{"entry_node_id": 99})
 	start(bizerrors.ErrEntryNodeNotFound)
@@ -145,7 +145,7 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 	requireServiceError(t, err, nil)
 	for _, command := range []string{"GET /config", "POST /config/admissions"} {
 		exitRemote.rejectCommand(command, http.StatusServiceUnavailable)
-		if err := tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
+		if err := tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 			t.Fatalf("tunnel started despite failing %s", command)
 		}
 		exitRemote.rejectCommand(command, 0)
@@ -165,24 +165,24 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 	exitRemote.resources["/config/services/"+relay.Name] = jsonRelay
 	exitRemote.mu.Unlock()
 	exitRemote.rejectCommand("PUT /config/services/"+relay.Name, http.StatusServiceUnavailable)
-	if err := tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
+	if err := tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 		t.Fatal("tunnel started despite failing to attach the allowlist")
 	}
 	exitRemote.rejectCommand("PUT /config/services/"+relay.Name, 0)
 	start(nil)
 	entryRemote.rejectCommand("DELETE /config/chains/"+tunnelChainName(tunnel.ID), http.StatusServiceUnavailable)
 	exitRemote.rejectCommand("DELETE /config/services/"+relay.Name, http.StatusServiceUnavailable)
-	if err := tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
+	if err := tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 		t.Fatal("stop ignored unavailable node APIs")
 	}
-	saved, err := tunnels.GetByID(tunnel.ID)
+	saved, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if saved.Status != model.TunnelStatusRunning || saved.ServiceID == "" || saved.ChainID == "" {
 		t.Fatalf("stop with unavailable node APIs persisted %q", saved.Status)
 	}
 	entryRemote.rejectCommand("DELETE /config/chains/"+tunnelChainName(tunnel.ID), 0)
 	exitRemote.rejectCommand("DELETE /config/services/"+relay.Name, 0)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 }
 
 func updateServiceFields(t *testing.T, db *gorm.DB, row any, fields map[string]any) {

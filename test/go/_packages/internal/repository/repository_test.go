@@ -179,8 +179,10 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	}
 	tunnel := model.GostTunnel{Name: "relay", EntryNodeID: entry.ID, ExitNodeID: exit.ID}
 	other := model.GostTunnel{Name: "other relay", EntryNodeID: third.ID, ExitNodeID: exit.ID}
-	mustPersist(t, db.Create(&tunnel).Error)
-	mustPersist(t, db.Create(&other).Error)
+	_, err := tunnels.AddGroupConnection(&tunnel, nil)
+	mustPersist(t, err)
+	_, err = tunnels.AddGroupConnection(&other, nil)
+	mustPersist(t, err)
 	tunnel.Remark = "persisted"
 	mustPersist(t, tunnels.Update(&tunnel, false))
 	mustPersist(t, tunnels.UpdateFields(&tunnel, tunnel.ID, map[string]any{
@@ -257,10 +259,15 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	if excluded {
 		t.Fatalf("entry port %d conflicts with itself", direct.ListenPort)
 	}
-	hasRules, err := tunnels.HasRules(tunnel.ID)
+	hasRules, err := tunnels.GroupHasRules(tunnel.GroupID)
 	mustPersist(t, err)
 	if !hasRules {
 		t.Fatal("tunnel reference was not detected")
+	}
+	hasRules, err = tunnels.GroupHasRules(other.GroupID)
+	mustPersist(t, err)
+	if hasRules {
+		t.Fatal("a rule from another group blocked removal")
 	}
 
 	mustPersist(t, rules.StopByNodeID(entry.ID))
@@ -281,7 +288,7 @@ func TestRepositoryForwardingRelationsAndScopedUpdates(t *testing.T) {
 	if _, err := rules.FindByID(proxied.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("soft-deleted rule is still visible: %v", err)
 	}
-	hasRules, err = tunnels.HasRules(tunnel.ID)
+	hasRules, err = tunnels.GroupHasRules(tunnel.GroupID)
 	mustPersist(t, err)
 	if hasRules {
 		t.Fatal("deleted rule still blocks tunnel removal")

@@ -51,16 +51,16 @@ func newTransparentTestTunnel(t *testing.T) *transparentTestTunnel {
 }
 
 func (f *transparentTestTunnel) start() error {
-	return f.service.Start(f.tunnel.ID, testAdmin, testIP, testAgent)
+	return f.service.StartGroup(f.tunnel.ID, testAdmin, testIP, testAgent)
 }
 
 func (f *transparentTestTunnel) stop() error {
-	return f.service.Stop(f.tunnel.ID, testAdmin, testIP, testAgent)
+	return f.service.StopGroup(f.tunnel.ID, testAdmin, testIP, testAgent)
 }
 
 func (f *transparentTestTunnel) assertStopped(t *testing.T) {
 	t.Helper()
-	current, err := f.service.GetByID(f.tunnel.ID)
+	current, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	active, _, _ := f.entryNode.redirectStatus()
 	if current.Status != model.TunnelStatusStopped || current.EntryRule.Status != model.RuleStatusStopped ||
@@ -165,7 +165,7 @@ func TestTransparentTunnelStopReportsRevisionConflict(t *testing.T) {
 	f.entryNode.mu.Unlock()
 
 	requireServiceError(t, f.stop(), bizerrors.ErrTunnelRedirectRevision)
-	current, err := f.service.GetByID(f.tunnel.ID)
+	current, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	active, _, _ := f.entryNode.redirectStatus()
 	if !active || current.Status != model.TunnelStatusRunning || f.entryNode.service(entranceServiceName(f.source.ID)).Name == "" {
@@ -201,7 +201,7 @@ func TestTransparentTunnelRollsBackFailedRuntimeTransactions(t *testing.T) {
 
 			rejectTransition("stopped")
 			requireWriteRejected(t, f.stop())
-			current, err := f.service.GetByID(f.tunnel.ID)
+			current, err := f.service.GetGroup(f.tunnel.ID)
 			requireServiceError(t, err, nil)
 			if current.Status != model.TunnelStatusRunning || current.EntryRule.Status != model.RuleStatusRunning ||
 				current.ExitRule.Status != model.RuleStatusRunning {
@@ -227,7 +227,7 @@ func TestEndpointTunnelDialsMappedIPAndRetainsLocalBind(t *testing.T) {
 	}
 	requireServiceError(t, f.db.Model(&f.exit).Select("AddressMappings").Updates(&f.exit).Error, nil)
 	requireServiceError(t, f.start(), nil)
-	tunnel, err := f.service.GetByID(f.tunnel.ID)
+	tunnel, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	sync := NewRuleSyncService(f.db)
 	client := utils.GetGostClient(&f.entry)
@@ -261,7 +261,7 @@ func TestEndpointTunnelDialsMappedIPAndRetainsLocalBind(t *testing.T) {
 		requireServiceError(t, f.db.Model(&f.exit).Select("AddressMappings").Updates(&f.exit).Error, nil)
 		exit, err := repository.NewNodeRepository(f.db).FindByID(f.exit.ID)
 		requireServiceError(t, err, nil)
-		sync.syncTunnels(client, f.entry.ID, []model.GostTunnel{*tunnel},
+		sync.syncTunnels(client, f.entry.ID, tunnel.Connections,
 			[]gost.ChainConfig{f.entryNode.chain(chainNames[0]), f.entryNode.chain(chainNames[1])}, map[uint]*model.GostNode{exit.ID: exit})
 		checkHost(step.want)
 	}
@@ -270,14 +270,14 @@ func TestEndpointTunnelDialsMappedIPAndRetainsLocalBind(t *testing.T) {
 func TestTransparentRelaySyncWaitsForRedirectUpdate(t *testing.T) {
 	f := newTransparentTestTunnel(t)
 	requireServiceError(t, f.start(), nil)
-	tunnel, err := f.service.GetByID(f.tunnel.ID)
+	tunnel, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	chain := clashTunnelChainName(tunnel.ID)
 	sync := NewRuleSyncService(f.db)
 	client := utils.GetGostClient(&f.entry)
 	const nextHost = "198.51.100.22"
 	retarget := func(host string) {
-		sync.syncTunnels(client, f.entry.ID, []model.GostTunnel{*tunnel},
+		sync.syncTunnels(client, f.entry.ID, tunnel.Connections,
 			[]gost.ChainConfig{f.entryNode.chain(tunnel.ChainID), f.entryNode.chain(chain)}, map[uint]*model.GostNode{f.exit.ID: {Address: host}})
 	}
 	checkHost := func(want string) {
@@ -289,10 +289,10 @@ func TestTransparentRelaySyncWaitsForRedirectUpdate(t *testing.T) {
 		}
 	}
 
-	tunnel.Status = model.TunnelStatusStopped
+	tunnel.Connections[0].Status = model.TunnelStatusStopped
 	retarget(nextHost)
 	checkHost(f.exit.Address)
-	tunnel.Status = model.TunnelStatusRunning
+	tunnel.Connections[0].Status = model.TunnelStatusRunning
 	f.entryNode.mu.Lock()
 	f.entryNode.prepareCode = codes.FailedPrecondition
 	f.entryNode.mu.Unlock()
@@ -369,10 +369,10 @@ func TestTunnelRejectsInvalidOrUnpersistedAllowlist(t *testing.T) {
 	missing := f.exit.ID + 1
 	update := &dto.UpdateTunnelReq{Name: "configured", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID, AllowlistNodeIDs: []uint{missing}}
 	create := &dto.CreateTunnelReq{Name: "invalid", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID, AllowlistNodeIDs: []uint{missing}}
-	if _, err := f.service.Create(create, testAdmin, testIP, testAgent); err == nil {
+	if _, err := f.service.CreateGroup(create, testAdmin, testIP, testAgent); err == nil {
 		t.Fatal("created tunnel with a missing allowlist node")
 	}
-	if _, err := f.service.Update(f.tunnel.ID, update, testAdmin, testIP, testAgent); err == nil {
+	if _, err := f.service.UpdateGroup(f.tunnel.ID, update, testAdmin, testIP, testAgent); err == nil {
 		t.Fatal("updated tunnel with a missing allowlist node")
 	}
 	if _, err := f.service.UpdateGroupAllowlist(t.Context(), f.tunnel.GroupID, update.AllowlistNodeIDs, testAdmin, testIP, testAgent); err == nil {
@@ -383,24 +383,24 @@ func TestTunnelRejectsInvalidOrUnpersistedAllowlist(t *testing.T) {
 	}
 	update.AllowlistNodeIDs = []uint{f.entry.ID, f.entry.ID}
 	update.RelayPort = 8443
-	_, err := f.service.Update(f.tunnel.ID, update, testAdmin, testIP, testAgent)
+	_, err := f.service.UpdateGroup(f.tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelEndpointsRequired)
 	update.RelayPort = 0
 	update.ExitRuleID = f.source.ID
-	_, err = f.service.Update(f.tunnel.ID, update, testAdmin, testIP, testAgent)
+	_, err = f.service.UpdateGroup(f.tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelEndpointsRequired)
 	update.ExitRuleID = f.destination.ID
 
 	requireServiceError(t, f.db.Exec("CREATE TRIGGER reject_allowlist BEFORE UPDATE OF allowlist_node_ids ON tunnels BEGIN SELECT RAISE(ABORT, 'test write rejected'); END").Error, nil)
 	_, err = f.service.UpdateGroupAllowlist(t.Context(), f.tunnel.GroupID, update.AllowlistNodeIDs, testAdmin, testIP, testAgent)
 	requireWriteRejected(t, err)
-	current, err := f.service.GetByID(f.tunnel.ID)
+	current, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	if current.Name != f.tunnel.Name || len(current.AllowlistNodeIDs) != 0 {
 		t.Fatalf("rejected edits changed the stored tunnel: %+v", current)
 	}
 	requireServiceError(t, f.db.Exec("DROP TRIGGER reject_allowlist").Error, nil)
-	current, err = f.service.Update(f.tunnel.ID, update, testAdmin, testIP, testAgent)
+	current, err = f.service.UpdateGroup(f.tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	if current.Name != update.Name || len(current.AllowlistNodeIDs) != 1 || current.AllowlistNodeIDs[0] != f.entry.ID {
 		t.Fatalf("valid allowlist was not applied or deduplicated: %+v", current)

@@ -9,7 +9,23 @@ import (
 	"yagp/internal/errors"
 	"yagp/internal/model"
 	"yagp/internal/repository"
+
+	"gorm.io/gorm"
 )
+
+// Loading the group preloads a slice. A second preload into a single connection
+// would fetch its nodes and endpoints again.
+func watchConnectionReloads(t *testing.T, db *gorm.DB) func() {
+	t.Helper()
+	const name = "test:group_connection_reload"
+	queries := db.Callback().Query()
+	requireServiceError(t, queries.After("gorm:query").Register(name, func(tx *gorm.DB) {
+		if link, ok := tx.Statement.Dest.(*model.GostTunnel); ok && len(tx.Statement.Preloads) != 0 {
+			t.Errorf("group operation separately reloaded connection %d and its associations", link.ID)
+		}
+	}), nil)
+	return func() { requireServiceError(t, queries.Remove(name), nil) }
+}
 
 func TestTunnelGroupControlsEveryConnection(t *testing.T) {
 	db := newServiceTestDB(t)
@@ -29,8 +45,13 @@ func TestTunnelGroupControlsEveryConnection(t *testing.T) {
 		return dto.CreateTunnelReq{Name: "Loop", EntryRuleID: source.ID, ExitRuleID: destination.ID, AllowlistNodeIDs: []uint{}}
 	}
 	firstRequest, secondRequest := newConnection(1, entry.ID, middle.ID), newConnection(2, middle.ID, exit.ID)
+	stopWatching := watchConnectionReloads(t, db)
 	first, err := svc.CreateGroup(&firstRequest, testAdmin, testIP, testAgent)
+	stopWatching()
 	requireServiceError(t, err, nil)
+	if first.Status != model.TunnelStatusRunning || first.GostTunnel == nil || first.ChainID == "" || first.ServiceID == "" {
+		t.Fatalf("created group did not return the started connection: %+v", first)
+	}
 	secondRequest.Name = "discarded connection name"
 	second, err := svc.CreateGroup(&secondRequest, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
@@ -92,8 +113,8 @@ func TestTunnelGroupControlsEveryConnection(t *testing.T) {
 	_, err = svc.GetGroup(first.ID)
 	requireServiceError(t, err, errors.ErrTunnelNotFound)
 	for _, connection := range running.Connections {
-		_, err := svc.GetByID(connection.ID)
-		requireServiceError(t, err, errors.ErrTunnelNotFound)
+		_, err := svc.tunnelRepo.FindByID(connection.ID)
+		requireServiceError(t, err, gorm.ErrRecordNotFound)
 	}
 }
 
@@ -118,7 +139,9 @@ func TestReassigningAStoppedTunnelMergesIntoTheExistingPair(t *testing.T) {
 	requireServiceError(t, repository.MigrateTunnelGroups(db), nil)
 	service := NewTunnelService(db)
 	request := dto.UpdateTunnelReq{Name: "A to C", EntryRuleID: endpoints[2].ID, ExitRuleID: endpoints[4].ID}
+	stopWatching := watchConnectionReloads(t, db)
 	merged, err := service.UpdateGroup(rows[1].ID, &request, testAdmin, testIP, testAgent)
+	stopWatching()
 	requireServiceError(t, err, nil)
 	if merged.ID != rows[0].ID || merged.Name != rows[0].Name || len(merged.Connections) != 2 ||
 		merged.Connections[1].ID != rows[1].ID || *merged.Connections[1].ExitRuleID != endpoints[4].ID || merged.Status != model.TunnelStatusStopped {

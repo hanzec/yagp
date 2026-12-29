@@ -38,8 +38,9 @@ func TestEndpointTunnelsShareAnExitRelay(t *testing.T) {
 	saveServiceFixtures(t, db, &firstEntry, &secondEntry, &sharedExit)
 	tunnels := NewTunnelService(db)
 
-	left, err := tunnels.Create(&dto.CreateTunnelReq{Name: "first path", EntryRuleID: firstEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
+	leftGroup, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "first path", EntryRuleID: firstEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
+	left := leftGroup.GostTunnel
 	relay := exitRemote.service(left.ServiceID)
 	originalChain := firstRemote.chain(left.ChainID)
 	if relay.Handler == nil || relay.Handler.Auth == nil || relay.Handler.Auther != "" ||
@@ -55,7 +56,7 @@ func TestEndpointTunnelsShareAnExitRelay(t *testing.T) {
 
 	// A failed unrestricted addition must restore the existing source restriction.
 	secondRemote.rejectCommand("POST /config/chains", http.StatusBadGateway)
-	_, err = tunnels.Create(&dto.CreateTunnelReq{Name: "failed path", EntryRuleID: secondEntry.ID, ExitRuleID: sharedExit.ID, AllowlistNodeIDs: []uint{}},
+	_, err = tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "failed path", EntryRuleID: secondEntry.ID, ExitRuleID: sharedExit.ID, AllowlistNodeIDs: []uint{}},
 		testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelChainCreateFailed)
 	requireSharedRelaySources(t, exitRemote, relay.Name, true, first.IPv4)
@@ -63,8 +64,9 @@ func TestEndpointTunnelsShareAnExitRelay(t *testing.T) {
 
 	// Sharing must preserve the live source when a surviving entry temporarily has no snapshot.
 	requireServiceError(t, db.Model(&model.GostNode{}).Where("id = ?", first.ID).Update("ipv4", "").Error, nil)
-	right, err := tunnels.Create(&dto.CreateTunnelReq{Name: "second path", EntryRuleID: secondEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
+	rightGroup, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "second path", EntryRuleID: secondEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
+	right := rightGroup.GostTunnel
 	left = loadSharedTunnel(t, tunnels, left.ID)
 	if left.ServiceID == "" || left.ServiceID != right.ServiceID || left.ChainID == "" || right.ChainID == "" || left.ChainID == right.ChainID {
 		t.Fatalf("expected one Relay and two independent chains, got %s %s and %s %s", left.ServiceID, left.ChainID, right.ServiceID, right.ChainID)
@@ -133,7 +135,7 @@ func TestEndpointTunnelsShareAnExitRelay(t *testing.T) {
 	requireUnchangedSharedRelay(t, exitRemote, relay, commandsBeforeSharing)
 
 	exitRemote.rejectCommand("DELETE /config/services/"+relay.Name, 0)
-	requireServiceError(t, tunnels.Stop(right.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(right.ID, testAdmin, testIP, testAgent), nil)
 	if exitRemote.service(relay.Name).Name != "" {
 		t.Fatal("stopping the last tunnel left its Relay running")
 	}
@@ -182,7 +184,7 @@ func testCreatingTunnelKeepsPendingSharedExitChange(t *testing.T, failFirstStart
 	second := startSharedTunnel(t, tunnels, "second path", entries[1].ID, sharedExit.ID)
 	other := startSharedTunnel(t, tunnels, "other path", entries[0].ID, otherExit.ID)
 	stopped := startSharedTunnel(t, tunnels, "stopped path", entries[2].ID, sharedExit.ID)
-	requireServiceError(t, tunnels.Stop(stopped.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.stopConnection(stopped), nil)
 
 	rules := NewRuleService(db)
 	_, err := rules.Update(sharedExit.ID, &dto.UpdateRuleReq{
@@ -205,7 +207,7 @@ func testCreatingTunnelKeepsPendingSharedExitChange(t *testing.T, failFirstStart
 	const liveRelayAddress = "198.51.100.21:18443"
 	if failFirstStart {
 		newEntryRemote.rejectCommand("POST /config/chains", http.StatusBadGateway)
-		_, err := tunnels.Create(&dto.CreateTunnelReq{
+		_, err := tunnels.CreateGroup(&dto.CreateTunnelReq{
 			Name: "new path", EntryRuleID: addedEntry.ID, ExitRuleID: sharedExit.ID, AllowlistNodeIDs: []uint{},
 		}, testAdmin, testIP, testAgent)
 		requireServiceError(t, err, bizerrors.ErrTunnelChainCreateFailed)
@@ -288,7 +290,7 @@ func TestSharingLegacyRelayWithoutAdmissionDoesNotReloadIt(t *testing.T) {
 			if restricted {
 				leftReq.AllowlistNodeIDs = nil
 			}
-			left, err := tunnels.Create(leftReq, testAdmin, testIP, testAgent)
+			left, err := tunnels.CreateGroup(leftReq, testAdmin, testIP, testAgent)
 			requireServiceError(t, err, nil)
 			relay := exitRemote.service(left.ServiceID)
 			// Model a listener created before the panel prebound an admission resource.
@@ -308,14 +310,14 @@ func TestSharingLegacyRelayWithoutAdmissionDoesNotReloadIt(t *testing.T) {
 			if restricted {
 				req.AllowlistNodeIDs = nil
 			}
-			added, err := tunnels.Create(req, testAdmin, testIP, testAgent)
+			added, err := tunnels.CreateGroup(req, testAdmin, testIP, testAgent)
 			if restricted {
 				if err == nil {
 					t.Fatal("source restrictions were silently accepted without a bound admission")
 				}
 			} else {
 				requireServiceError(t, err, nil)
-				requireRunningTunnelRelay(t, added, secondRemote, "198.51.100.21:18443")
+				requireRunningTunnelRelay(t, added.GostTunnel, secondRemote, "198.51.100.21:18443")
 			}
 			requireRunningTunnelRelay(t, loadSharedTunnel(t, tunnels, left.ID), firstRemote, "198.51.100.21:18443")
 			requireUnchangedSharedRelay(t, exitRemote, relay, before)
@@ -337,8 +339,9 @@ func TestSharingExistingAutherRelayKeepsItsDynamicPolicy(t *testing.T) {
 	sharedExit := model.GostRule{Name: "exit", NodeID: &exit.ID, Role: model.EndpointRoleExit, Protocol: "tcp", ListenPort: 18443, Targets: []string{"app.test:443"}}
 	saveServiceFixtures(t, db, &leftEntry, &rightEntry, &sharedExit)
 	tunnels := NewTunnelService(db)
-	left, err := tunnels.Create(&dto.CreateTunnelReq{Name: "existing", EntryRuleID: leftEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
+	leftGroup, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "existing", EntryRuleID: leftEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
+	left := leftGroup.GostTunnel
 	relay := exitRemote.service(left.ServiceID)
 	relay.Handler.Auth, relay.Handler.Auther = nil, relay.Name
 	relay.Admission, relay.Admissions = "", nil
@@ -351,8 +354,9 @@ func TestSharingExistingAutherRelayKeepsItsDynamicPolicy(t *testing.T) {
 	for _, method := range []string{http.MethodPut, http.MethodDelete} {
 		exitRemote.rejectCommand(method+" /config/services/"+relay.Name, http.StatusServiceUnavailable)
 	}
-	right, err := tunnels.Create(&dto.CreateTunnelReq{Name: "added", EntryRuleID: rightEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
+	rightGroup, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "added", EntryRuleID: rightEntry.ID, ExitRuleID: sharedExit.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
+	right := rightGroup.GostTunnel
 	for _, link := range []struct {
 		tunnel *model.GostTunnel
 		remote *lifecycleNode
@@ -389,7 +393,7 @@ func TestSharingExistingAutherRelayKeepsItsDynamicPolicy(t *testing.T) {
 	}) {
 		t.Fatalf("recovering the missing Auther Relay lost independent credentials: %+v", users)
 	}
-	requireServiceError(t, tunnels.Stop(left.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(left.ID, testAdmin, testIP, testAgent), nil)
 	if users := exitRemote.policy(relay.Name).Users; len(users) != 1 || users[0].Username != relayServiceName(right.ID) {
 		t.Fatalf("legacy Auther did not revoke the removed tunnel: %+v", users)
 	}
@@ -520,9 +524,9 @@ func TestSharedExitRetainsItsDomainBypassUntilLastTunnelStops(t *testing.T) {
 		}
 	}
 	assertExitResources(true)
-	requireServiceError(t, tunnels.Stop(firstPath.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(firstPath.ID, testAdmin, testIP, testAgent), nil)
 	assertExitResources(true)
-	requireServiceError(t, tunnels.Stop(secondPath.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(secondPath.ID, testAdmin, testIP, testAgent), nil)
 	assertExitResources(false)
 }
 
@@ -604,7 +608,7 @@ func TestEndpointTunnelsShareAnEntryListener(t *testing.T) {
 		t.Fatalf("entry route policy was not preserved: left=%+v right=%+v", leftRoute.Forwarder, rightRoute.Forwarder)
 	}
 
-	requireServiceError(t, tunnels.Stop(left.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(left.ID, testAdmin, testIP, testAgent), nil)
 	right = loadSharedTunnel(t, tunnels, right.ID)
 	if right.EntryRule.Status != model.RuleStatusRunning || right.Status != model.TunnelStatusRunning ||
 		entryRemote.service(leftRoute.Name).Name != "" {
@@ -624,7 +628,7 @@ func TestEndpointTunnelsShareAnEntryListener(t *testing.T) {
 		}
 		assertSharedEntryTargets(t, entryRemote, listenerName, rightRoute.Addr)
 	}
-	requireServiceError(t, tunnels.Stop(right.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(right.ID, testAdmin, testIP, testAgent), nil)
 	if entryRemote.service(listenerName).Name != "" || entryRemote.service(rightRoute.Name).Name != "" {
 		t.Fatal("stopping the last tunnel left the entry listener or route")
 	}
@@ -632,17 +636,30 @@ func TestEndpointTunnelsShareAnEntryListener(t *testing.T) {
 
 func startSharedTunnel(t *testing.T, svc *TunnelService, name string, entry, exit uint) *model.GostTunnel {
 	t.Helper()
-	result, err := svc.Create(&dto.CreateTunnelReq{Name: name, EntryRuleID: entry, ExitRuleID: exit, AllowlistNodeIDs: []uint{}},
+	group, err := svc.CreateGroup(&dto.CreateTunnelReq{Name: name, EntryRuleID: entry, ExitRuleID: exit, AllowlistNodeIDs: []uint{}},
 		testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	return result
+	for i := range group.Connections {
+		link := &group.Connections[i]
+		if *link.EntryRuleID == entry && *link.ExitRuleID == exit {
+			return link
+		}
+	}
+	t.Fatalf("missing new connection %d → %d", entry, exit)
+	return nil
 }
 
 func loadSharedTunnel(t *testing.T, svc *TunnelService, id uint) *model.GostTunnel {
 	t.Helper()
-	result, err := svc.GetByID(id)
+	group, err := svc.GetGroup(id)
 	requireServiceError(t, err, nil)
-	return result
+	for i := range group.Connections {
+		if group.Connections[i].ID == id {
+			return &group.Connections[i]
+		}
+	}
+	t.Fatalf("connection %d missing from group %d", id, group.ID)
+	return nil
 }
 
 func sharedEntryRoute(t *testing.T, node *lifecycleNode, chain string) gost.ServiceConfig {

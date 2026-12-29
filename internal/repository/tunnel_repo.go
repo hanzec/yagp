@@ -66,10 +66,3 @@ func (r *TunnelRepository) StopByNodeID(nodeID uint) error {
 		Where("(entry_node_id = ? OR exit_node_id = ?) AND status = ? AND entry_rule_id IS NULL", nodeID, nodeID, model.TunnelStatusRunning).
 		Update("status", model.TunnelStatusStopped).Error
 }
-
-// HasRules checks whether a rule still references the tunnel.
-func (r *TunnelRepository) HasRules(tunnelID uint) (bool, error) {
-	var exists int
-	err := r.DB.Model(&model.GostRule{}).Select("1").Where("tunnel_id = ?", tunnelID).Limit(1).Scan(&exists).Error
-	return exists != 0, err
-}

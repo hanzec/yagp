@@ -41,14 +41,6 @@ func NewTunnelService(db *gorm.DB) *TunnelService {
 	}
 }
 
-// Create 创建隧道
-func (s *TunnelService) Create(req *dto.CreateTunnelReq, username, ip, userAgent string) (*model.GostTunnel, error) {
-	endpointTunnelRuntime.Lock()
-	defer endpointTunnelRuntime.Unlock()
-	_, tunnel, err := s.createGroupConnection(req, username, ip, userAgent)
-	return tunnel, err
-}
-
 func (s *TunnelService) prepareNewConnection(req *dto.CreateTunnelReq) (*model.GostTunnel, error) {
 	nodeIDs, err := s.allowlist.validateNodeIDs(context.Background(), req.AllowlistNodeIDs)
 	if err != nil {
@@ -110,38 +102,14 @@ func (s *TunnelService) prepareNewConnection(req *dto.CreateTunnelReq) (*model.G
 	return tunnel, nil
 }
 
-// Update 更新隧道（仅支持更新非运行中的隧道，且不能修改入口/出口节点）
-func (s *TunnelService) Update(id uint, req *dto.UpdateTunnelReq, username, ip, userAgent string) (*model.GostTunnel, error) {
-	endpointTunnelRuntime.Lock()
-	defer endpointTunnelRuntime.Unlock()
-	tunnel, err := s.prepareConnectionUpdate(id, req)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.tunnelRepo.Update(tunnel, req.AllowlistNodeIDs != nil); err != nil {
-		return nil, err
-	}
-	s.recordTunnelAction(tunnel, model.ActionUpdate, "更新", username, ip, userAgent)
-	return tunnel, nil
-}
-
-func (s *TunnelService) prepareConnectionUpdate(id uint, req *dto.UpdateTunnelReq) (*model.GostTunnel, error) {
-	tunnel, err := s.tunnelRepo.FindByID(id)
-	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.ErrTunnelNotFound
-		}
-		return nil, err
-	}
-
-	// 检查是否在运行中
+func (s *TunnelService) prepareConnectionUpdate(tunnel *model.GostTunnel, req *dto.UpdateTunnelReq) error {
 	if tunnel.Status == model.TunnelStatusRunning {
-		return nil, errors.ErrTunnelRunning
+		return errors.ErrTunnelRunning
 	}
 	if req.AllowlistNodeIDs != nil {
 		nodeIDs, err := s.allowlist.validateNodeIDs(context.Background(), req.AllowlistNodeIDs)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		tunnel.AllowlistNodeIDs = nodeIDs
 		tunnel.AutoAllowlist = false
@@ -149,25 +117,25 @@ func (s *TunnelService) prepareConnectionUpdate(id uint, req *dto.UpdateTunnelRe
 	previousProtocol := tunnel.Protocol
 	if tunnel.EntryRuleID != nil || req.EntryRuleID != 0 || req.ExitRuleID != 0 {
 		if tunnel.EntryRuleID == nil || req.RelayPort != 0 {
-			return nil, errors.ErrTunnelEndpointsRequired
+			return errors.ErrTunnelEndpointsRequired
 		}
 		if tunnel.Status == model.TunnelStatusError {
 			if err := s.stopEndpointTunnel(tunnel); err != nil {
-				return nil, err
+				return err
 			}
 		}
 		if err := s.setTunnelEndpoints(tunnel, req.EntryRuleID, req.ExitRuleID); err != nil {
-			return nil, err
+			return err
 		}
 		if tunnel.ExitRule.Role != model.EndpointRoleExit && req.Protocol != "" {
 			tunnel.Protocol = req.Protocol
 		}
 		if err := s.setTunnelTargets(tunnel, req.Targets, req.UseOriginalTarget, req.UseClashRuleset, req.RulesetIDs, req.ManualDomains, req.Strategy); err != nil {
-			return nil, err
+			return err
 		}
 	} else {
 		if (req.UseOriginalTarget != nil && *req.UseOriginalTarget) || len(req.RulesetIDs) != 0 || len(req.ManualDomains) != 0 {
-			return nil, errors.ErrTunnelEndpointsRequired
+			return errors.ErrTunnelEndpointsRequired
 		}
 		tunnel.Protocol = req.Protocol
 		tunnel.RelayPort = req.RelayPort
@@ -175,45 +143,13 @@ func (s *TunnelService) prepareConnectionUpdate(id uint, req *dto.UpdateTunnelRe
 	if (tunnel.ExitRule == nil || tunnel.ExitRule.Role != model.EndpointRoleExit) &&
 		(req.ProtocolOptions != nil || tunnel.Protocol != previousProtocol) {
 		if err := validateRelayProtocolOptions(tunnel.Protocol, req.ProtocolOptions); err != nil {
-			return nil, err
+			return err
 		}
 		tunnel.ProtocolOptions = req.ProtocolOptions
 	}
 
-	// 更新隧道（不能修改入口/出口节点）
 	tunnel.Name = req.Name
 	tunnel.Remark = req.Remark
-	return tunnel, nil
-}
-
-// GetByID 获取隧道详情
-func (s *TunnelService) GetByID(id uint) (*model.GostTunnel, error) {
-	tunnel, err := s.tunnelRepo.FindByID(id)
-	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.ErrTunnelNotFound
-		}
-		return nil, err
-	}
-	if tunnel.Status == model.TunnelStatusRunning {
-		tunnel.EntryRule, tunnel.ExitRule = tunnel.EntryRule.WithAppliedEndpoint(), tunnel.ExitRule.WithAppliedEndpoint()
-	}
-	return tunnel, nil
-}
-
-// Start 启动隧道
-// 在出口节点创建 Relay 服务，在入口节点创建 Chain 连接到出口节点
-func (s *TunnelService) Start(id uint, username, ip, userAgent string) error {
-	endpointTunnelRuntime.Lock()
-	defer endpointTunnelRuntime.Unlock()
-	tunnel, err := s.tunnelRepo.FindByID(id)
-	if err != nil {
-		return err
-	}
-	if err := s.startConnection(tunnel); err != nil {
-		return err
-	}
-	s.recordTunnelAction(tunnel, model.ActionStart, "启动", username, ip, userAgent)
 	return nil
 }
 
@@ -226,22 +162,13 @@ func (s *TunnelService) startConnection(tunnel *model.GostTunnel) (err error) {
 		return s.startEndpointTunnel(tunnel)
 	}
 
-	// 获取入口和出口节点
-	entryNode, err := s.nodeRepo.FindByID(tunnel.EntryNodeID)
-	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.ErrEntryNodeNotFound
-		}
-		return err
+	entryNode, exitNode := tunnel.EntryNode, tunnel.ExitNode
+	if entryNode == nil {
+		return errors.ErrEntryNodeNotFound
 	}
-	exitNode, err := s.nodeRepo.FindByID(tunnel.ExitNodeID)
-	if err != nil {
-		if stderrors.Is(err, gorm.ErrRecordNotFound) {
-			return errors.ErrExitNodeNotFound
-		}
-		return err
+	if exitNode == nil {
+		return errors.ErrExitNodeNotFound
 	}
-
 	// 检查节点状态
 	if entryNode.Status == model.NodeStatusOffline {
 		return errors.ErrEntryNodeOffline
@@ -249,7 +176,6 @@ func (s *TunnelService) startConnection(tunnel *model.GostTunnel) (err error) {
 	if exitNode.Status == model.NodeStatusOffline {
 		return errors.ErrExitNodeOffline
 	}
-	tunnel.EntryNode, tunnel.ExitNode = entryNode, exitNode
 	if tunnel.Status == model.TunnelStatusError || tunnel.ServiceID != "" || tunnel.ChainID != "" {
 		if err := s.removeLegacyTunnelRuntime(tunnel); err != nil {
 			return err
@@ -350,26 +276,6 @@ func newTunnelChain(name, address, protocol string, options map[string]string, a
 		Connector: &gost.ConnectorConfig{Type: "relay", Auth: auth},
 		Dialer:    gost.RelayDialer(protocol, options),
 	}}}}}
-}
-
-// Stop 停止隧道
-// 删除入口节点的 Chain 和出口节点的 Relay 服务
-func (s *TunnelService) Stop(id uint, username, ip, userAgent string) error {
-	endpointTunnelRuntime.Lock()
-	defer endpointTunnelRuntime.Unlock()
-	return s.stop(id, username, ip, userAgent)
-}
-
-func (s *TunnelService) stop(id uint, username, ip, userAgent string) error {
-	tunnel, err := s.tunnelRepo.FindByID(id)
-	if err != nil {
-		return err
-	}
-	if err := s.stopConnection(tunnel); err != nil {
-		return err
-	}
-	s.recordTunnelAction(tunnel, model.ActionStop, "停止", username, ip, userAgent)
-	return nil
 }
 
 func (s *TunnelService) stopConnection(tunnel *model.GostTunnel) error {

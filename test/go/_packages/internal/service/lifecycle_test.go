@@ -145,13 +145,13 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 	} {
 		invalid := *req
 		invalid.EntryNodeID, invalid.ExitNodeID = tc.entry, tc.exit
-		_, err := tunnels.Create(&invalid, testAdmin, testIP, testAgent)
+		_, err := tunnels.CreateGroup(&invalid, testAdmin, testIP, testAgent)
 		requireServiceError(t, err, tc.err)
 	}
-	tunnel, err := tunnels.Create(req, testAdmin, testIP, testAgent)
+	tunnel, err := tunnels.CreateGroup(req, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	update := &dto.UpdateTunnelReq{Name: "relay path updated", Protocol: "udp", RelayPort: 8444, Remark: "UDP relay"}
-	tunnel, err = tunnels.Update(tunnel.ID, update, testAdmin, testIP, testAgent)
+	tunnel, err = tunnels.UpdateGroup(tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	if tunnel.Name != update.Name || tunnel.Protocol != "udp" || tunnel.RelayPort != 8444 {
 		t.Fatalf("updated tunnel = %+v", tunnel)
@@ -168,14 +168,16 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 	rule, err := rules.Create(ruleReq, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	requireServiceError(t, rules.Start(rule.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotRunning)
-	requireServiceError(t, tunnels.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelHasRules)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	_, err = tunnels.UpdateGroupAllowlist(context.Background(), tunnel.GroupID, []uint{entry.ID}, testAdmin, testIP, testAgent)
+	requireServiceError(t, tunnels.DeleteGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelHasRules)
+	stopWatching := watchConnectionReloads(t, db)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	_, err = tunnels.UpdateGroupAllowlist(context.Background(), tunnel.ID, []uint{entry.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	running, err := tunnels.GetByID(tunnel.ID)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	stopWatching()
+	running, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if running.Status != model.TunnelStatusRunning || running.ChainID == "" || running.ServiceID == "" {
 		t.Fatalf("running tunnel = %+v", running)
@@ -196,7 +198,7 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 	if !allowlist.Whitelist || !reflect.DeepEqual(allowlist.Matchers, []string{entry.IPv4}) {
 		t.Fatalf("relay allowlist = %+v", allowlist)
 	}
-	_, err = tunnels.Update(tunnel.ID, update, testAdmin, testIP, testAgent)
+	_, err = tunnels.UpdateGroup(tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelRunning)
 	tunnelList, total, err := tunnels.ListGroups(&dto.TunnelListReq{NodeID: exit.ID, Status: "running", Keyword: "relay"})
 	requireServiceError(t, err, nil)
@@ -222,17 +224,17 @@ func TestTunnelAndRuleLifecycle(t *testing.T) {
 		t.Fatalf("dashboard statistics = %+v", stats)
 	}
 	requireServiceError(t, rules.Delete(rule.ID, testAdmin, testIP, testAgent), nil)
-	requireServiceError(t, tunnels.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.DeleteGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	if entryRemote.chain(running.ChainID).Name != "" || exitRemote.service(running.ServiceID).Name != "" {
 		t.Fatal("deleting running tunnel did not remove both endpoints")
 	}
-	_, err = tunnels.GetByID(tunnel.ID)
+	_, err = tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, bizerrors.ErrTunnelNotFound)
-	_, err = tunnels.Update(tunnel.ID, update, testAdmin, testIP, testAgent)
+	_, err = tunnels.UpdateGroup(tunnel.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelNotFound)
-	requireServiceError(t, tunnels.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotFound)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), gorm.ErrRecordNotFound)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), gorm.ErrRecordNotFound)
+	requireServiceError(t, tunnels.DeleteGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotFound)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotFound)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelNotFound)
 }
 
 func TestTunnelStartRollsBackRelayAfterChainFailure(t *testing.T) {
@@ -243,10 +245,10 @@ func TestTunnelStartRollsBackRelayAfterChainFailure(t *testing.T) {
 	exit.Name = "exit"
 	saveServiceFixtures(t, db, &entry, &exit)
 	tunnels := NewTunnelService(db)
-	tunnel, err := tunnels.Create(&dto.CreateTunnelReq{Name: "relay", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 8443}, testAdmin, testIP, testAgent)
+	tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "relay", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 8443}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelChainCreateFailed)
-	stored, err := tunnels.GetByID(tunnel.ID)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrTunnelChainCreateFailed)
+	stored, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if stored.Status != model.TunnelStatusError || exitRemote.service(relayServiceName(tunnel.ID)).Name != "" {
 		t.Fatalf("failed start left a relay or wrong status: %+v", stored)
@@ -260,20 +262,20 @@ func TestTunnelStartRollsBackRelayUntilExitReportsAnAddress(t *testing.T) {
 	exit.Name, exit.Address = "exit", ""
 	saveServiceFixtures(t, db, &entry, &exit)
 	service := NewTunnelService(db)
-	tunnel, err := service.Create(&dto.CreateTunnelReq{
+	tunnel, err := service.CreateGroup(&dto.CreateTunnelReq{
 		Name: "relay", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 8443,
 	}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, service.Start(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrExtractHostFailed)
-	stored, err := service.GetByID(tunnel.ID)
+	requireServiceError(t, service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrExtractHostFailed)
+	stored, err := service.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if stored.Status != model.TunnelStatusError || exitRemote.service(relayServiceName(tunnel.ID)).Name != "" ||
 		entryRemote.chain(tunnelChainName(tunnel.ID)).Name != "" {
 		t.Fatal("missing exit address left live tunnel resources")
 	}
 	requireServiceError(t, NewNodeService(db, "").UpdateIPs(t.Context(), &exit, "192.0.2.85", "", nil, nil, false), nil)
-	requireServiceError(t, service.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	stored, err = service.GetByID(tunnel.ID)
+	requireServiceError(t, service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	stored, err = service.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	addr, ok := entryRemote.chain(tunnelChainName(tunnel.ID)).TunnelRelayAddress()
 	if stored.Status != model.TunnelStatusRunning || !ok || addr != "192.0.2.85:8443" {

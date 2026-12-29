@@ -25,14 +25,14 @@ func TestEndpointTunnelUsesSelectedTransport(t *testing.T) {
 			destination := model.GostRule{Name: "destination", NodeID: &exit.ID, Protocol: model.RuleProtocolUDP, ListenPort: 18002}
 			saveServiceFixtures(t, db, &source, &destination)
 			tunnels := NewTunnelService(db)
-			tunnel, err := tunnels.Create(&dto.CreateTunnelReq{
+			tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{
 				Name: "selected transport", EntryRuleID: source.ID, ExitRuleID: destination.ID,
 				Protocol: protocol, Targets: []string{"origin.test:443"}, Strategy: "round",
 			}, testAdmin, testIP, testAgent)
 			requireServiceError(t, err, nil)
 			assertTransport := func() {
 				t.Helper()
-				stored, err := tunnels.GetByID(tunnel.ID)
+				stored, err := tunnels.GetGroup(tunnel.ID)
 				requireServiceError(t, err, nil)
 				relay := exitRemote.service(stored.ServiceID)
 				chain := entryRemote.chain(stored.ChainID)
@@ -47,11 +47,11 @@ func TestEndpointTunnelUsesSelectedTransport(t *testing.T) {
 				}
 			}
 			assertTransport()
-			requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 			tunnels = NewTunnelService(db)
-			requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 			assertTransport()
-			requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 		})
 	}
 }
@@ -68,32 +68,32 @@ func TestEndpointTunnelUpdatesTransportIndependentlyOfEndpoints(t *testing.T) {
 	replacement := model.GostRule{Name: "replacement", NodeID: &exit.ID, Protocol: model.RuleProtocolTCP, ListenPort: 18003}
 	saveServiceFixtures(t, db, &source, &destination, &replacement)
 	tunnels := NewTunnelService(db)
-	tunnel, err := tunnels.Create(&dto.CreateTunnelReq{
+	tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{
 		Name: "selected transport", EntryRuleID: source.ID, ExitRuleID: destination.ID,
 		Protocol: "tls", Targets: []string{"origin.test:443"}, Strategy: "round",
 	}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	request := &dto.UpdateTunnelReq{Name: "new destination", EntryRuleID: source.ID, ExitRuleID: replacement.ID}
-	_, err = tunnels.Update(tunnel.ID, request, testAdmin, testIP, testAgent)
+	_, err = tunnels.UpdateGroup(tunnel.ID, request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	stored, err := tunnels.GetByID(tunnel.ID)
+	stored, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if stored.Protocol != "tls" || stored.RelayPort != replacement.ListenPort {
 		t.Fatalf("omitting transport while replacing an endpoint lost the saved transport: %+v", stored)
 	}
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	if exitRemote.service(relayServiceName(tunnel.ID)).Listener.Type != "tls" ||
 		entryRemote.chain(tunnelChainName(tunnel.ID)).Hops[0].Nodes[0].Dialer.Type != "tls" {
 		t.Fatal("restarting with a new endpoint did not retain the saved transport")
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	request.Protocol = "quic"
-	_, err = tunnels.Update(tunnel.ID, request, testAdmin, testIP, testAgent)
+	_, err = tunnels.UpdateGroup(tunnel.ID, request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	tunnels = NewTunnelService(db)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	stored, err = tunnels.GetByID(tunnel.ID)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	stored, err = tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	relay := exitRemote.service(stored.ServiceID)
 	chain := entryRemote.chain(stored.ChainID)
@@ -108,5 +108,5 @@ func TestEndpointTunnelUpdatesTransportIndependentlyOfEndpoints(t *testing.T) {
 			t.Fatalf("updating tunnel transport changed endpoint %d protocol", rule.ID)
 		}
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 }

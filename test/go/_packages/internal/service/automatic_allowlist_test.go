@@ -45,10 +45,10 @@ func TestAutomaticTunnelAllowlistDefaultsAndLegacySelections(t *testing.T) {
 					req.AllowlistNodeIDs, want = []uint{other.ID}, []string{other.IPv4}
 				}
 				tunnels := NewTunnelService(db)
-				tunnel, err := tunnels.Create(req, testAdmin, testIP, testAgent)
+				tunnel, err := tunnels.CreateGroup(req, testAdmin, testIP, testAgent)
 				requireServiceError(t, err, nil)
-				requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-				stored, err := tunnels.GetByID(tunnel.ID)
+				requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+				stored, err := tunnels.GetGroup(tunnel.ID)
 				requireServiceError(t, err, nil)
 				if stored.AutoAllowlist != (selection == "automatic") || !slices.Equal(stored.AllowlistNodeIDs, req.AllowlistNodeIDs) {
 					t.Fatalf("allowlist mode did not persist: %+v", stored)
@@ -69,7 +69,7 @@ func TestAutomaticTunnelAllowlistDefaultsAndLegacySelections(t *testing.T) {
 				if stored.AutoAllowlist {
 					assertAutomaticRelayAuth(t, entryRemote, exitRemote, stored)
 				}
-				requireServiceError(t, tunnels.Stop(stored.ID, testAdmin, testIP, testAgent), nil)
+				requireServiceError(t, tunnels.StopGroup(stored.ID, testAdmin, testIP, testAgent), nil)
 			})
 		}
 	}
@@ -98,10 +98,10 @@ func TestAutomaticAllowlistWaitsForAddressesAndRetainsRunningSnapshot(t *testing
 				req.EntryRuleID, req.ExitRuleID = source.ID, destination.ID
 			}
 			tunnels := NewTunnelService(db)
-			tunnel, err := tunnels.Create(req, testAdmin, testIP, testAgent)
+			tunnel, err := tunnels.CreateGroup(req, testAdmin, testIP, testAgent)
 			requireServiceError(t, err, nil)
-			requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-			tunnel, err = tunnels.GetByID(tunnel.ID)
+			requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			tunnel, err = tunnels.GetGroup(tunnel.ID)
 			requireServiceError(t, err, nil)
 			assertAutomaticRelayAuth(t, entryRemote, exitRemote, tunnel)
 			admissionName := gost.TunnelRelayAllowlistName(tunnel.ServiceID)
@@ -141,7 +141,7 @@ func TestAutomaticAllowlistWaitsForAddressesAndRetainsRunningSnapshot(t *testing
 			if admission = exitRemote.admission(admissionName); !slices.Equal(admission.Matchers, []string{"192.0.2.10"}) {
 				t.Fatalf("changed addresses did not replace the automatic allowlist: %+v", admission)
 			}
-			requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 		})
 	}
 }
@@ -159,20 +159,20 @@ func TestAutomaticAllowlistFollowsChangedEntranceAndWaitsForItsReport(t *testing
 		Targets: []string{"origin.test:443"}}
 	saveServiceFixtures(t, db, &source, &nextSource, &destination)
 	tunnels := NewTunnelService(db)
-	tunnel, err := tunnels.Create(&dto.CreateTunnelReq{Name: "automatic entry", EntryRuleID: source.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
+	tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "automatic entry", EntryRuleID: source.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	admissionName := gost.TunnelRelayAllowlistName(tunnel.ServiceID)
 	if got := exitRemote.admission(admissionName).Matchers; !slices.Equal(got, []string{entry.IPv4}) {
 		t.Fatalf("initial automatic sources = %v", got)
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
-	tunnel, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "changed entry", EntryRuleID: nextSource.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	tunnel, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "changed entry", EntryRuleID: nextSource.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	if !tunnel.AutoAllowlist || tunnel.EntryNodeID != replacement.ID {
 		t.Fatalf("changing the entrance lost automatic mode: %+v", tunnel)
 	}
 	refreshAutomaticAllowlistConfig(t, exitRemote, tunnel.ServiceID)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	if admission := exitRemote.admission(admissionName); admission.Whitelist || len(admission.Matchers) != 0 {
 		t.Fatal("new entrance without an address inherited the previous entrance's admission")
 	}
@@ -184,7 +184,7 @@ func TestAutomaticAllowlistFollowsChangedEntranceAndWaitsForItsReport(t *testing
 	if admission := exitRemote.admission(admissionName); !admission.Whitelist || len(admission.Matchers) != 0 || !exitRemote.service(tunnel.ServiceID).HasAdmission(admissionName) {
 		t.Fatalf("private-only automatic sources must produce an empty whitelist: %+v", admission)
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 }
 
 func TestLegacyAllowlistUpdatesLeaveAutomaticMode(t *testing.T) {
@@ -194,19 +194,19 @@ func TestLegacyAllowlistUpdatesLeaveAutomaticMode(t *testing.T) {
 			entry, exit, selected := model.GostNode{Name: "entry"}, model.GostNode{Name: "exit"}, model.GostNode{Name: "selected", IPv4: "192.0.2.1"}
 			saveServiceFixtures(t, db, &entry, &exit, &selected)
 			tunnels := NewTunnelService(db)
-			tunnel, err := tunnels.Create(&dto.CreateTunnelReq{Name: "automatic", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 18443}, testAdmin, testIP, testAgent)
+			tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "automatic", EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 18443}, testAdmin, testIP, testAgent)
 			requireServiceError(t, err, nil)
 			ids := []uint{selected.ID}
 			if empty {
 				ids = []uint{}
 			}
 			if separateEndpoint {
-				_, err = tunnels.UpdateGroupAllowlist(t.Context(), tunnel.GroupID, ids, testAdmin, testIP, testAgent)
+				_, err = tunnels.UpdateGroupAllowlist(t.Context(), tunnel.ID, ids, testAdmin, testIP, testAgent)
 			} else {
-				_, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "explicit selection", Protocol: "tcp", RelayPort: 18443, AllowlistNodeIDs: ids}, testAdmin, testIP, testAgent)
+				_, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "explicit selection", Protocol: "tcp", RelayPort: 18443, AllowlistNodeIDs: ids}, testAdmin, testIP, testAgent)
 			}
 			requireServiceError(t, err, nil)
-			stored, err := tunnels.GetByID(tunnel.ID)
+			stored, err := tunnels.GetGroup(tunnel.ID)
 			requireServiceError(t, err, nil)
 			if stored.AutoAllowlist || !slices.Equal(stored.AllowlistNodeIDs, ids) {
 				t.Fatalf("legacy update did not replace automatic mode: %+v", stored)
@@ -215,7 +215,7 @@ func TestLegacyAllowlistUpdatesLeaveAutomaticMode(t *testing.T) {
 	}
 }
 
-func assertAutomaticRelayAuth(t *testing.T, entryRemote, exitRemote *lifecycleNode, tunnel *model.GostTunnel) {
+func assertAutomaticRelayAuth(t *testing.T, entryRemote, exitRemote *lifecycleNode, tunnel *TunnelGroupView) {
 	t.Helper()
 	relay := exitRemote.service(tunnel.ServiceID)
 	chain := entryRemote.chain(tunnel.ChainID)

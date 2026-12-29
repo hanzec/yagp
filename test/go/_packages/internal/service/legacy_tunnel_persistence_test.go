@@ -32,10 +32,10 @@ func TestLegacyTunnelStartRetainsRetryStateOnPersistenceFailure(t *testing.T) {
 				entry.rejectCommand("POST /config/chains", http.StatusServiceUnavailable)
 				exit.rejectCommand("DELETE /config/services/"+relayServiceName(tunnel.ID), http.StatusServiceUnavailable)
 			}
-			if err := service.Start(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
+			if err := service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 				t.Fatal("failed persistence or rollback was reported as successful")
 			}
-			stored, err := service.GetByID(tunnel.ID)
+			stored, err := service.GetGroup(tunnel.ID)
 			requireServiceError(t, err, nil)
 			if failure == "runtime tracking" {
 				if stored.Status != model.TunnelStatusStopped || stored.ServiceID != "" || stored.ChainID != "" {
@@ -59,8 +59,8 @@ func TestLegacyTunnelStartRetainsRetryStateOnPersistenceFailure(t *testing.T) {
 			if failure == "runtime tracking" || failure == "running status" {
 				requireServiceError(t, db.Exec("DROP TRIGGER reject_tunnel_start").Error, nil)
 			}
-			requireServiceError(t, service.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-			stored, err = service.GetByID(tunnel.ID)
+			requireServiceError(t, service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+			stored, err = service.GetGroup(tunnel.ID)
 			requireServiceError(t, err, nil)
 			if stored.Status != model.TunnelStatusRunning || entry.chain(stored.ChainID).Name == "" || exit.service(stored.ServiceID).Name == "" {
 				t.Fatalf("retry did not start both tunnel endpoints: %+v", stored)
@@ -74,10 +74,10 @@ func TestSyncPreservesFailedLegacyTunnelUntilRestart(t *testing.T) {
 	chainName := tunnelChainName(tunnel.ID)
 	entry.rejectCommand("POST /config?format=yaml", http.StatusServiceUnavailable)
 	entry.rejectCommand("DELETE /config/chains/"+chainName, http.StatusServiceUnavailable)
-	if err := service.Start(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
+	if err := service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 		t.Fatal("expected failed entry save and rollback")
 	}
-	stored, err := service.GetByID(tunnel.ID)
+	stored, err := service.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	chain := entry.chain(chainName)
 	if stored.Status != model.TunnelStatusError || chain.Name == "" || exit.service(stored.ServiceID).Name != "" {
@@ -92,12 +92,12 @@ func TestSyncPreservesFailedLegacyTunnelUntilRestart(t *testing.T) {
 	entry.rejectCommand("DELETE /config/chains/"+chainName, 0)
 	entry.rejectCommand("POST /config?format=yaml", 0)
 	NewRuleSyncService(service.tunnelRepo.DB).syncNodeRules(*stored.EntryNode, map[uint]*model.GostNode{stored.ExitNodeID: stored.ExitNode})
-	stored, err = service.GetByID(tunnel.ID)
+	stored, err = service.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if stored.Status != model.TunnelStatusError {
 		t.Fatalf("sync changed partial startup to %s", stored.Status)
 	}
-	requireServiceError(t, service.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	if exit.service(stored.ServiceID).Name == "" {
 		t.Fatal("retry did not rebuild the missing relay")
 	}
@@ -109,10 +109,10 @@ func TestLegacyTunnelRemovalRetainsUnconfirmedRuntime(t *testing.T) {
 			t.Run(operation+"/"+failure, func(t *testing.T) {
 				service, tunnel, entry, exit := newLegacyTunnelTest(t)
 				db := service.tunnelRepo.DB
-				requireServiceError(t, service.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
-				tunnel, err := service.GetByID(tunnel.ID)
+				requireServiceError(t, service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
+				tunnel, err := service.tunnelRepo.FindByID(tunnel.ID)
 				requireServiceError(t, err, nil)
-				remove := service.Stop
+				remove := service.StopGroup
 				if operation == "delete" {
 					remove = service.DeleteGroup
 				}
@@ -138,7 +138,7 @@ func TestLegacyTunnelRemovalRetainsUnconfirmedRuntime(t *testing.T) {
 				if err := remove(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 					t.Fatal("failed cleanup was reported as successful")
 				}
-				stored, err := service.GetByID(tunnel.ID)
+				stored, err := service.GetGroup(tunnel.ID)
 				requireServiceError(t, err, nil)
 				if stored.Status != tunnel.Status || stored.ServiceID != tunnel.ServiceID || stored.ChainID != tunnel.ChainID {
 					t.Fatalf("failed removal lost its retry state: %+v", stored)
@@ -164,7 +164,7 @@ func TestLegacyTunnelRemovalRetainsUnconfirmedRuntime(t *testing.T) {
 				if entry.chain(tunnel.ChainID).Name != "" || exit.service(tunnel.ServiceID).Name != "" {
 					t.Fatal("successful retry left live tunnel resources")
 				}
-				stored, err = service.GetByID(tunnel.ID)
+				stored, err = service.GetGroup(tunnel.ID)
 				if operation == "delete" {
 					requireServiceError(t, err, bizerrors.ErrTunnelNotFound)
 					return
@@ -181,12 +181,12 @@ func TestLegacyTunnelRemovalRetainsUnconfirmedRuntime(t *testing.T) {
 func TestLegacyTunnelDeletePropagatesDatabaseFailureAfterCleanup(t *testing.T) {
 	service, tunnel, _, _ := newLegacyTunnelTest(t)
 	db := service.tunnelRepo.DB
-	requireServiceError(t, service.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, service.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	requireServiceError(t, db.Exec("CREATE TRIGGER reject_tunnel_delete BEFORE UPDATE OF deleted_at ON tunnels BEGIN SELECT RAISE(ABORT, 'delete persistence unavailable'); END").Error, nil)
 	if err := service.DeleteGroup(tunnel.GroupID, testAdmin, testIP, testAgent); err == nil || !strings.Contains(err.Error(), "delete persistence unavailable") {
 		t.Fatalf("delete write failure = %v", err)
 	}
-	stored, err := service.GetByID(tunnel.ID)
+	stored, err := service.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if stored.Status != model.TunnelStatusStopped || stored.ServiceID != "" || stored.ChainID != "" {
 		t.Fatalf("completed cleanup was not persisted: %+v", stored)
@@ -203,9 +203,9 @@ func newLegacyTunnelTest(t *testing.T) (*TunnelService, *model.GostTunnel, *life
 	exitNode.Name = "exit"
 	saveServiceFixtures(t, db, &entryNode, &exitNode)
 	service := NewTunnelService(db)
-	tunnel, err := service.Create(&dto.CreateTunnelReq{
+	tunnel, err := service.CreateGroup(&dto.CreateTunnelReq{
 		Name: "legacy relay", EntryNodeID: entryNode.ID, ExitNodeID: exitNode.ID, Protocol: "tcp", RelayPort: 8443,
 	}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	return service, tunnel, entry, exit
+	return service, tunnel.GostTunnel, entry, exit
 }

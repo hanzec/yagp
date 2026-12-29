@@ -24,7 +24,7 @@ func TestTunnelOwnsTargetsAndCanReverseEndpointRoles(t *testing.T) {
 	saveServiceFixtures(t, db, &source, &destination)
 	tunnels := NewTunnelService(db)
 	targets := []string{"one.test:443", "two.test:443"}
-	tunnel, err := tunnels.Create(&dto.CreateTunnelReq{Name: "new targets", EntryRuleID: source.ID, ExitRuleID: destination.ID,
+	tunnel, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "new targets", EntryRuleID: source.ID, ExitRuleID: destination.ID,
 		Targets: targets, Strategy: "fifo"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	if !slices.Equal(tunnel.Targets, targets) || tunnel.Strategy != "fifo" || tunnel.UseClashRuleset {
@@ -43,19 +43,19 @@ func TestTunnelOwnsTargetsAndCanReverseEndpointRoles(t *testing.T) {
 	if len(storedSource.Targets) != 0 || !slices.Equal(storedDestination.Targets, destination.Targets) || storedDestination.Strategy != "hash" {
 		t.Fatal("tunnel configuration changed reusable endpoint settings")
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	// A request from an older client must retain targets already owned by the tunnel.
-	_, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "renamed", EntryRuleID: source.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
+	_, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "renamed", EntryRuleID: source.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	stored, err := tunnels.GetByID(tunnel.ID)
+	stored, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if !slices.Equal(stored.Targets, targets) || stored.Strategy != "fifo" {
 		t.Fatalf("omitted settings cleared tunnel targets: %+v", stored)
 	}
-	_, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "reversed", EntryRuleID: destination.ID, ExitRuleID: source.ID,
+	_, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "reversed", EntryRuleID: destination.ID, ExitRuleID: source.ID,
 		Targets: []string{"new-one.test:8443", "new-two.test:8443"}, Strategy: "rand"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	requireServiceError(t, tunnels.Start(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	forward = secondRemote.service(entranceServiceName(destination.ID))
 	if forward.Forwarder.Nodes[0].Addr != "new-one.test:8443" || forward.Forwarder.Selector.Strategy != "rand" {
 		t.Fatalf("restarted reverse tunnel did not use updated targets: %+v", forward.Forwarder)
@@ -63,7 +63,7 @@ func TestTunnelOwnsTargetsAndCanReverseEndpointRoles(t *testing.T) {
 	if firstRemote.service(relayServiceName(tunnel.ID)).Addr != ":18001" {
 		t.Fatal("previous source endpoint could not serve as the destination")
 	}
-	requireServiceError(t, tunnels.Stop(tunnel.ID, testAdmin, testIP, testAgent), nil)
+	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 }
 
 func TestTunnelTargetValidationUsesSelectedSource(t *testing.T) {
@@ -74,20 +74,21 @@ func TestTunnelTargetValidationUsesSelectedSource(t *testing.T) {
 	destination := model.GostRule{Name: "destination", NodeID: &second.ID, ListenPort: 18002}
 	saveServiceFixtures(t, db, &source, &destination)
 	tunnels := NewTunnelService(db)
-	_, err := tunnels.Create(&dto.CreateTunnelReq{Name: "missing targets", EntryRuleID: source.ID, ExitRuleID: destination.ID,
+	_, err := tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "missing targets", EntryRuleID: source.ID, ExitRuleID: destination.ID,
 		Targets: []string{}, Strategy: "round"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelTargetRequired)
-	_, err = tunnels.Create(&dto.CreateTunnelReq{Name: "invalid Clash", EntryRuleID: source.ID, ExitRuleID: destination.ID,
+	_, err = tunnels.CreateGroup(&dto.CreateTunnelReq{Name: "invalid Clash", EntryRuleID: source.ID, ExitRuleID: destination.ID,
 		UseClashRuleset: true, Strategy: "round"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrRuleClashInvalid)
 	clashSource := model.GostRule{Name: "local", NodeID: &first.ID, ListenIP: "127.0.0.1", ListenPort: 18003}
 	saveServiceFixtures(t, db, &clashSource)
 	tunnel := model.GostTunnel{Name: "Clash", EntryNodeID: first.ID, ExitNodeID: second.ID,
 		EntryRuleID: &clashSource.ID, ExitRuleID: &destination.ID, UseClashRuleset: true, Strategy: "round"}
-	saveServiceFixtures(t, db, &tunnel)
-	_, err = tunnels.Update(tunnel.ID, &dto.UpdateTunnelReq{Name: "invalid new source", EntryRuleID: source.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
+	_, err = tunnels.tunnelRepo.AddGroupConnection(&tunnel, nil)
+	requireServiceError(t, err, nil)
+	_, err = tunnels.UpdateGroup(tunnel.ID, &dto.UpdateTunnelReq{Name: "invalid new source", EntryRuleID: source.ID, ExitRuleID: destination.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrRuleClashInvalid)
-	stored, err := tunnels.GetByID(tunnel.ID)
+	stored, err := tunnels.GetGroup(tunnel.ID)
 	requireServiceError(t, err, nil)
 	if *stored.EntryRuleID != clashSource.ID || !stored.UseClashRuleset {
 		t.Fatal("failed validation replaced the saved source or target type")
@@ -137,7 +138,7 @@ func TestEndpointUpdatePreservesOmittedLegacyTargets(t *testing.T) {
 func TestLegacyTunnelTargetsRemainUsableUntilExplicitlyChanged(t *testing.T) {
 	f := newTransparentTestTunnel(t)
 	requireServiceError(t, f.start(), nil)
-	stored, err := f.service.GetByID(f.tunnel.ID)
+	stored, err := f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	if stored.Strategy != "" || !stored.EntryRule.UseClashRuleset {
 		t.Fatal("reading or restarting a legacy tunnel rewrote its configuration")
@@ -157,14 +158,14 @@ func TestLegacyTunnelTargetsRemainUsableUntilExplicitlyChanged(t *testing.T) {
 		t.Fatalf("legacy Clash source was not synchronized: %+v", bypass)
 	}
 	requireServiceError(t, f.stop(), nil)
-	_, err = f.service.Update(f.tunnel.ID, &dto.UpdateTunnelReq{Name: "promoted", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID}, testAdmin, testIP, testAgent)
+	_, err = f.service.UpdateGroup(f.tunnel.ID, &dto.UpdateTunnelReq{Name: "promoted", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	stored, err = f.service.GetByID(f.tunnel.ID)
+	stored, err = f.service.GetGroup(f.tunnel.ID)
 	requireServiceError(t, err, nil)
 	if !stored.UseClashRuleset || stored.Strategy != "round" {
 		t.Fatal("editing an old tunnel did not retain and promote its target settings")
 	}
-	_, err = f.service.Update(f.tunnel.ID, &dto.UpdateTunnelReq{Name: "fixed", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID,
+	_, err = f.service.UpdateGroup(f.tunnel.ID, &dto.UpdateTunnelReq{Name: "fixed", EntryRuleID: f.source.ID, ExitRuleID: f.destination.ID,
 		Targets: []string{"fixed.test:443"}, Strategy: "round"}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	requireServiceError(t, f.start(), nil)

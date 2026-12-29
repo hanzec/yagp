@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	stderrors "errors"
-	"fmt"
 	"net"
 	"net/netip"
 	"strconv"
@@ -641,8 +640,4 @@ func relayHost(exitRule *model.GostRule, exitNode *model.GostNode) string {
 		return ""
 	}
 	return exitNode.Address
-}
-
-func (s *TunnelService) recordTunnelAction(t *model.GostTunnel, action, label, user, ip, agent string) {
-	s.logService.Record(user, action, model.ResourceTypeTunnel, t.ID, fmt.Sprintf("%s隧道: %s", label, t.Name), ip, agent)
 }
