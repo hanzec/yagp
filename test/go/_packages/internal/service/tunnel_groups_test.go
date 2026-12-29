@@ -88,9 +88,7 @@ func TestTunnelGroupControlsEveryConnection(t *testing.T) {
 	running := checkConnections(model.TunnelStatusRunning, 3)
 
 	chainPath := "DELETE /config/chains/" + running.Connections[1].ChainID
-	middleRemote.mu.Lock()
-	middleRemote.reject = map[string]int{chainPath: http.StatusBadGateway}
-	middleRemote.mu.Unlock()
+	middleRemote.rejectCommand(chainPath, http.StatusBadGateway)
 	if err := svc.StopGroup(first.ID, testAdmin, testIP, testAgent); err == nil {
 		t.Fatal("failed cleanup was reported as a successful stop")
 	}
@@ -99,9 +97,7 @@ func TestTunnelGroupControlsEveryConnection(t *testing.T) {
 	if partial.Status != model.TunnelStatusError || partial.Connections[0].Status != model.TunnelStatusStopped {
 		t.Fatalf("partially stopped group has incorrect status: %+v", partial)
 	}
-	middleRemote.mu.Lock()
-	delete(middleRemote.reject, chainPath)
-	middleRemote.mu.Unlock()
+	middleRemote.rejectCommand(chainPath, 0)
 	requireServiceError(t, svc.StopGroup(first.ID, testAdmin, testIP, testAgent), nil)
 	checkConnections(model.TunnelStatusStopped, 3)
 

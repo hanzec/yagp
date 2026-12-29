@@ -333,6 +333,15 @@ type lifecycleNode struct {
 	observerErr error
 }
 
+func (n *lifecycleNode) rejectCommand(command string, code int) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.reject == nil {
+		n.reject = make(map[string]int)
+	}
+	n.reject[command] = code
+}
+
 func (n *lifecycleNode) Execute(_ context.Context, req *nodegrpc.CommandRequest) (*nodegrpc.CommandReply, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()

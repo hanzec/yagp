@@ -38,14 +38,10 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	requireServiceError(t, err, bizerrors.ErrRuleClashUnavailable)
 	ruleset := model.GostRuleset{ID: gostRulesetID, URL: "https://example.test/rules", Matchers: []string{".old.test"}}
 	saveServiceFixtures(t, db, &ruleset)
-	entryRemote.mu.Lock()
-	entryRemote.reject = map[string]int{"POST /config/bypasses": http.StatusBadGateway}
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("POST /config/bypasses", http.StatusBadGateway)
 	_, err = tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrRuleChainCreateFailed)
-	entryRemote.mu.Lock()
-	delete(entryRemote.reject, "POST /config/bypasses")
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("POST /config/bypasses", 0)
 	if got, _ := entryRemote.savedService(); got != 0 {
 		t.Fatal("failed tunnel provisioning persisted Gost config or enabled redirection")
 	}
@@ -113,9 +109,7 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	subscriptions := NewGostRulesetService(db)
 	unsaved := make(map[uint]bool)
 	bypassPath := "PUT /config/bypasses/" + gost.TransparentBypassName
-	entryRemote.mu.Lock()
-	entryRemote.reject[bypassPath] = http.StatusBadGateway
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand(bypassPath, http.StatusBadGateway)
 	subscriptions.sync(t.Context(), unsaved)
 	var matchers gost.AdmissionConfig
 	entryRemote.read("/config/bypasses/"+gost.TransparentBypassName, &matchers)
@@ -131,9 +125,7 @@ func TestSelectedClashEntranceGetsSubscriptionWithoutManualNodeSelection(t *test
 	if !reflect.DeepEqual(matchers.Matchers, ruleset.Matchers) || !unsaved[entry.ID] {
 		t.Fatalf("subscription reached the selected entry but must be saved again: %+v, %v", matchers, unsaved)
 	}
-	entryRemote.mu.Lock()
-	delete(entryRemote.reject, "POST /config?format=yaml")
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("POST /config?format=yaml", 0)
 	subscriptions.sync(t.Context(), unsaved)
 	if unsaved[entry.ID] {
 		t.Fatal("retry did not save the changed subscription")

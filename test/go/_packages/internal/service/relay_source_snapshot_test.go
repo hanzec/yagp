@@ -23,6 +23,7 @@ func TestLiveRelaySourceUpdatesPreserveMissingSnapshots(t *testing.T) {
 		{name: "another member reports", reported: []string{"192.0.2.2"}, want: []string{"192.0.2.1", "192.0.2.2"}, whitelist: true},
 		{name: "invalid report cannot open access", reported: []string{"invalid", "10.0.0.1", "::1", "100.64.0.1"}, want: []string{"192.0.2.1"}, whitelist: true},
 		{name: "explicit any remains unrestricted", unrestricted: true, whitelist: false},
+		{name: "explicit any after a known source", reported: []string{"192.0.2.2"}, unrestricted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := newServiceTestDB(t)
@@ -36,6 +37,9 @@ func TestLiveRelaySourceUpdatesPreserveMissingSnapshots(t *testing.T) {
 			_, err := client.SetAdmission(gost.AdmissionConfig{Name: relay.Admission, Whitelist: true, Matchers: []string{"192.0.2.1", "invalid", "10.0.0.2"}})
 			requireServiceError(t, err, nil)
 			members := []*model.GostTunnel{{EntryNodeID: missing.ID, AutoAllowlist: true}, {EntryNodeID: known.ID, AutoAllowlist: !tc.unrestricted}}
+			if tc.unrestricted && len(tc.reported) != 0 {
+				members[0].EntryNodeID = known.ID
+			}
 			svc := NewGostAllowlistService(db)
 			requireServiceError(t, svc.writeRelaySources(client, &relay, members), nil)
 			got := remote.admission(relay.Admission)

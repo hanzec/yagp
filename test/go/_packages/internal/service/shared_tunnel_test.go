@@ -93,8 +93,8 @@ func TestEndpointTunnelsShareAnExitRelay(t *testing.T) {
 	requireServiceError(t, db.Model(&first).Update("ipv4", first.IPv4).Error, nil)
 	requireServiceError(t, db.Model(&second).Update("ipv4", second.IPv4).Error, nil)
 	cfg := gost.GostConfig{Services: []gost.ServiceConfig{relay}, Admissions: []gost.AdmissionConfig{exitRemote.admission(gost.TunnelRelayAllowlistName(relay.Name))}}
-	_, err = tunnels.allowlist.syncRelays(utils.GetGostClient(&exit), &cfg, exit.ID,
-		[]model.GostTunnel{*left, *right}, sourceNodes{first.ID: &first, second.ID: &second})
+	snapshot := sourceNodes{first.ID: &first, second.ID: &second}
+	_, err = snapshot.syncRelays(utils.GetGostClient(&exit), &cfg, exit.ID, []model.GostTunnel{*left, *right})
 	requireServiceError(t, err, nil)
 	requireSharedRelaySources(t, exitRemote, relay.Name, true, first.IPv4, second.IPv4)
 
@@ -716,26 +716,21 @@ func TestSharedRelayBatchesSourceQueries(t *testing.T) {
 			reads++
 		}
 	}), nil)
-	var tunnels []model.GostTunnel
+	tunnels := make([]model.GostTunnel, 100)
+	members := make([]*model.GostTunnel, len(tunnels))
 	const name = "relay-tunnel-1"
 	exitRuleID := uint(1)
-	for i := range 100 {
-		tunnels = append(tunnels, model.GostTunnel{
+	for i := range tunnels {
+		tunnels[i] = model.GostTunnel{
 			ID: uint(i + 1), EntryNodeID: source.ID, ExitNodeID: exit.ID, ExitRuleID: &exitRuleID,
 			AutoAllowlist: i%2 == 0, AllowlistNodeIDs: []uint{source.ID},
 			ServiceID: name, RelaySecret: "test-secret", Status: model.TunnelStatusRunning,
-		})
-	}
-	svc := NewGostAllowlistService(db)
-	cfg := gost.GostConfig{Services: []gost.ServiceConfig{{Name: name, Handler: &gost.HandlerConfig{Type: "relay", Auther: name}}}}
-	for _, snapshot := range []sourceNodes{nil, {source.ID: &source}} {
-		reads = 0
-		_, err := svc.syncRelays(utils.GetGostClient(&exit), &cfg, exit.ID, tunnels, snapshot)
-		requireServiceError(t, err, nil)
-		wantReads := 0
-		if snapshot == nil {
-			wantReads = 1
 		}
+		members[i] = &tunnels[i]
+	}
+	client := utils.GetGostClient(&exit)
+	checkPolicy := func(wantReads int) {
+		t.Helper()
 		users := remote.policy(name).Users
 		if reads != wantReads || len(users) != len(tunnels) {
 			t.Fatalf("source queries = %d, want %d for %d users, got %d users", reads, wantReads, len(tunnels), len(users))
@@ -750,4 +745,15 @@ func TestSharedRelayBatchesSourceQueries(t *testing.T) {
 			}
 		}
 	}
+
+	requireServiceError(t, NewGostAllowlistService(db).writeSharedRelayPolicy(client, name, members), nil)
+	checkPolicy(1)
+
+	reads = 0
+	source.IPv4 = "192.0.2.9"
+	cfg := gost.GostConfig{Services: []gost.ServiceConfig{{Name: name, Handler: &gost.HandlerConfig{Type: "relay", Auther: name}}}}
+	snapshot := sourceNodes{source.ID: &source}
+	_, err := snapshot.syncRelays(client, &cfg, exit.ID, tunnels)
+	requireServiceError(t, err, nil)
+	checkPolicy(0)
 }

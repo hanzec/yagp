@@ -15,6 +15,13 @@ import (
 	"yagp/pkg/gost"
 )
 
+func syncTestRelay(t *testing.T, sync *RuleSyncService, exit model.GostNode, sources ...uint) {
+	t.Helper()
+	snapshot, err := NewGostAllowlistService(sync.nodeRepo.DB).sourceNodes(t.Context(), sources)
+	requireServiceError(t, err, nil)
+	sync.syncNodeRules(exit, snapshot)
+}
+
 func TestRuleReconciliationRepairsStatusAndExitAllowlist(t *testing.T) {
 	db := newServiceTestDB(t)
 	remote := &lifecycleNode{t: t}
@@ -64,7 +71,7 @@ func TestRuleReconciliationRepairsStatusAndExitAllowlist(t *testing.T) {
 		remote.gostConfig = string(cfg)
 	}
 	refreshConfig()
-	remote.reject = map[string]int{"POST /config?format=yaml": http.StatusServiceUnavailable}
+	remote.rejectCommand("POST /config?format=yaml", http.StatusServiceUnavailable)
 	firstName := gost.TunnelRelayAllowlistName(tunnel.ServiceID)
 	otherName := gost.TunnelRelayAllowlistName(other.ServiceID)
 	syncService := NewRuleSyncService(db)
@@ -98,31 +105,29 @@ func TestRuleReconciliationRepairsStatusAndExitAllowlist(t *testing.T) {
 	if _, pending := syncService.unsavedTunnelConfig.Load(node.ID); !pending {
 		t.Fatal("failed allowlist save was not marked for retry")
 	}
-	refreshConfig()
-	remote.mu.Lock()
-	remote.reject = nil
-	remote.mu.Unlock()
-	syncService.syncNodeRules(node, nil)
+	synchronize := func() {
+		t.Helper()
+		refreshConfig()
+		syncTestRelay(t, syncService, node, entry.ID, otherSource.ID)
+	}
+	remote.rejectCommand("POST /config?format=yaml", 0)
+	synchronize()
 	if _, pending := syncService.unsavedTunnelConfig.Load(node.ID); pending {
 		t.Fatal("allowlist save retry did not succeed")
 	}
-	refreshConfig()
 	requireServiceError(t, db.Model(&entry).Update("ipv4", "192.0.2.9").Error, nil)
-	syncService.syncNodeRules(node, nil)
+	synchronize()
 	assertAdmission(firstName, true, []string{originalIPv4, "192.0.2.9", "203.0.113.8"})
 	assertAdmission(otherName, true, otherSource.Addresses)
-	refreshConfig()
 	requireServiceError(t, db.Model(&entry).Update("ipv4", "").Error, nil)
-	syncService.syncNodeRules(node, nil)
+	synchronize()
 	assertAdmission(firstName, true, []string{originalIPv4, "203.0.113.8"})
-	refreshConfig()
 	requireServiceError(t, db.Model(&entry).Update("manual_addresses", "[\"192.168.1.10\",\"fd00::10\"]").Error, nil)
-	syncService.syncNodeRules(node, nil)
+	synchronize()
 	assertAdmission(firstName, true, nil)
-	refreshConfig()
 	tunnel.AllowlistNodeIDs = []uint{}
 	requireServiceError(t, db.Save(&tunnel).Error, nil)
-	syncService.syncNodeRules(node, nil)
+	synchronize()
 	assertAdmission(firstName, false, nil)
 	assertAdmission(otherName, true, otherSource.Addresses)
 	if !remote.service(tunnel.ServiceID).HasAdmission(firstName) {
@@ -171,9 +176,7 @@ func TestRulesetSyncRetriesSaveWithoutRecreatingBypass(t *testing.T) {
 		t.Fatalf("saved node IDs = %v", settings.NodeIDs)
 	}
 
-	remote.mu.Lock()
-	remote.reject = map[string]int{"POST /config?format=yaml": http.StatusServiceUnavailable}
-	remote.mu.Unlock()
+	remote.rejectCommand("POST /config?format=yaml", http.StatusServiceUnavailable)
 	pending := make(map[uint]bool)
 	service.sync(ctx, pending)
 	if !pending[node.ID] || pending[offline.ID] {
@@ -194,9 +197,7 @@ func TestRulesetSyncRetriesSaveWithoutRecreatingBypass(t *testing.T) {
 	if skipped.Name != "" {
 		t.Fatalf("offline node changed = %+v", skipped)
 	}
-	remote.mu.Lock()
-	remote.reject = nil
-	remote.mu.Unlock()
+	remote.rejectCommand("POST /config?format=yaml", 0)
 	service.sync(ctx, pending)
 	if len(pending) != 0 {
 		t.Fatalf("pending saves remained after retry: %v", pending)

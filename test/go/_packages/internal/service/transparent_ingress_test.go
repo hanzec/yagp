@@ -116,15 +116,11 @@ func TestTransparentIngressSelectedRulesAndDomainsUseDedicatedPolicy(t *testing.
 		t.Fatalf("selected policy was not refreshed on both nodes: entry %+v, exit %+v", bypass, exitBypass)
 	}
 	// A cleanup failure must remain retryable without discarding the binding.
-	f.entryNode.mu.Lock()
-	f.entryNode.reject = map[string]int{"DELETE /config/bypasses/" + policyName: http.StatusBadGateway}
-	f.entryNode.mu.Unlock()
+	f.entryNode.rejectCommand("DELETE /config/bypasses/"+policyName, http.StatusBadGateway)
 	if err := f.stop(); err == nil {
 		t.Fatal("failed per-tunnel policy removal was ignored")
 	}
-	f.entryNode.mu.Lock()
-	delete(f.entryNode.reject, "DELETE /config/bypasses/"+policyName)
-	f.entryNode.mu.Unlock()
+	f.entryNode.rejectCommand("DELETE /config/bypasses/"+policyName, 0)
 	requireServiceError(t, f.stop(), nil)
 	f.assertStopped(t)
 	var removed gost.AdmissionConfig

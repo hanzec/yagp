@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,19 +32,15 @@ func (s *TunnelService) runningEndpointTunnels(column string, id, exclude uint) 
 	return tunnels, err
 }
 
-func (s *GostAllowlistService) writeSharedRelayPolicy(client *gost.Client, name string, tunnels []*model.GostTunnel, nodes sourceNodes) error {
-	if nodes == nil {
-		var ids []uint
-		for _, tunnel := range tunnels {
-			ids = append(ids, relaySourceIDs(tunnel)...)
-		}
-		slices.Sort(ids)
-		var err error
-		nodes, err = s.sourceNodes(context.Background(), slices.Compact(ids))
-		if err != nil {
-			return err
-		}
+func (s *GostAllowlistService) writeSharedRelayPolicy(client *gost.Client, name string, tunnels []*model.GostTunnel) error {
+	nodes, err := s.relaySourceNodes(tunnels)
+	if err != nil {
+		return err
 	}
+	return nodes.writeSharedRelayPolicy(client, name, tunnels)
+}
+
+func (nodes sourceNodes) writeSharedRelayPolicy(client *gost.Client, name string, tunnels []*model.GostTunnel) error {
 	policy := nodegrpc.RelayAuthConfig{Users: make([]nodegrpc.RelayAuthUser, 0, len(tunnels))}
 	for _, tunnel := range tunnels {
 		ids := relaySourceIDs(tunnel)
@@ -90,7 +85,7 @@ func (s *TunnelService) removeEndpointRelay(client *gost.Client, tunnel *model.G
 		return nil
 	}
 	if current.Handler.Auther == name {
-		return s.allowlist.writeSharedRelayPolicy(client, name, peers, nil)
+		return s.allowlist.writeSharedRelayPolicy(client, name, peers)
 	}
 	if !current.HasAdmission(gost.TunnelRelayAllowlistName(name)) {
 		return nil

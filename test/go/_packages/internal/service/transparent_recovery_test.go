@@ -97,9 +97,7 @@ func TestTransparentTunnelRejectsPartialSetupBeforeSaving(t *testing.T) {
 		{"Relay admission", func(t *testing.T, f *transparentTestTunnel) {
 			_, err := f.service.UpdateGroupAllowlist(t.Context(), f.tunnel.GroupID, []uint{f.entry.ID}, testAdmin, testIP, testAgent)
 			requireServiceError(t, err, nil)
-			f.exitNode.mu.Lock()
-			defer f.exitNode.mu.Unlock()
-			f.exitNode.reject = map[string]int{"POST /config/admissions": http.StatusBadGateway}
+			f.exitNode.rejectCommand("POST /config/admissions", http.StatusBadGateway)
 		}, nil, "写入 Gost 准入配置失败"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,9 +147,7 @@ func TestTransparentTunnelCanRetryStopAfterNodeFailures(t *testing.T) {
 		t.Fatal("partial stop must disable interception and retain the chain for a live listener")
 	}
 
-	f.entryNode.mu.Lock()
-	f.entryNode.reject = nil
-	f.entryNode.mu.Unlock()
+	f.entryNode.rejectCommand("DELETE /config/services/"+docker, 0)
 	requireServiceError(t, f.stop(), nil)
 	requireServiceError(t, f.stop(), nil)
 	f.assertStopped(t)

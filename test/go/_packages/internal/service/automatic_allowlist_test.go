@@ -8,6 +8,8 @@ import (
 	"yagp/internal/dto"
 	"yagp/internal/model"
 	"yagp/pkg/gost"
+
+	"gorm.io/gorm"
 )
 
 func TestAutomaticTunnelAllowlistDefaultsAndLegacySelections(t *testing.T) {
@@ -28,15 +30,7 @@ func TestAutomaticTunnelAllowlistDefaultsAndLegacySelections(t *testing.T) {
 				exit.Name = "exit"
 				other := model.GostNode{Name: "manual source", IPv4: "192.0.2.2", LocalAddresses: []string{"10.0.0.2"}}
 				saveServiceFixtures(t, db, &entry, &exit, &other)
-				req := &dto.CreateTunnelReq{Name: name, EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 18443}
-				if endpointBased {
-					source := model.GostRule{Name: "source", NodeID: &entry.ID, Type: model.RuleTypeForward, Role: model.EndpointRoleEntry, Protocol: "tcp", ListenPort: 18001}
-					destination := model.GostRule{Name: "destination", NodeID: &exit.ID, Type: model.RuleTypeForward, Role: model.EndpointRoleExit, Protocol: "tcp", ListenPort: 18443,
-						Targets: []string{"origin.test:443"}}
-					saveServiceFixtures(t, db, &source, &destination)
-					req.EntryNodeID, req.ExitNodeID, req.RelayPort = 0, 0, 0
-					req.EntryRuleID, req.ExitRuleID = source.ID, destination.ID
-				}
+				req := allowlistTunnelRequest(t, db, entry.ID, exit.ID, endpointBased)
 				want := []string{"192.0.2.1", "2001:db8::1", "203.0.113.1"}
 				switch selection {
 				case "explicit empty":
@@ -88,15 +82,7 @@ func TestAutomaticAllowlistWaitsForAddressesAndRetainsRunningSnapshot(t *testing
 			entry, exit := startServiceTestNode(t, entryRemote), startServiceTestNode(t, exitRemote)
 			exit.Name = "exit"
 			saveServiceFixtures(t, db, &entry, &exit)
-			req := &dto.CreateTunnelReq{Name: name, EntryNodeID: entry.ID, ExitNodeID: exit.ID, Protocol: "tcp", RelayPort: 18443}
-			if endpointBased {
-				source := model.GostRule{Name: "source", NodeID: &entry.ID, Type: model.RuleTypeForward, Role: model.EndpointRoleEntry, Protocol: "tcp", ListenPort: 18001}
-				destination := model.GostRule{Name: "destination", NodeID: &exit.ID, Type: model.RuleTypeForward, Role: model.EndpointRoleExit, Protocol: "tcp", ListenPort: 18443,
-					Targets: []string{"origin.test:443"}}
-				saveServiceFixtures(t, db, &source, &destination)
-				req.EntryNodeID, req.ExitNodeID, req.RelayPort = 0, 0, 0
-				req.EntryRuleID, req.ExitRuleID = source.ID, destination.ID
-			}
+			req := allowlistTunnelRequest(t, db, entry.ID, exit.ID, endpointBased)
 			tunnels := NewTunnelService(db)
 			tunnel, err := tunnels.CreateGroup(req, testAdmin, testIP, testAgent)
 			requireServiceError(t, err, nil)
@@ -111,7 +97,7 @@ func TestAutomaticAllowlistWaitsForAddressesAndRetainsRunningSnapshot(t *testing
 			sync := NewRuleSyncService(db)
 			synchronize := func() {
 				refreshAutomaticAllowlistConfig(t, exitRemote, tunnel.ServiceID)
-				sync.syncNodeRules(exit, nil)
+				syncTestRelay(t, sync, exit, entry.ID)
 			}
 			synchronize()
 			if exitRemote.admission(admissionName).Whitelist {
@@ -180,7 +166,7 @@ func TestAutomaticAllowlistFollowsChangedEntranceAndWaitsForItsReport(t *testing
 	// A private-only report must not let traffic bypass the configured source policy.
 	requireServiceError(t, NewNodeService(db, "").UpdateIPs(t.Context(), &replacement, "", "", nil, []string{"10.2.0.2", "fd02::2"}, false), nil)
 	refreshAutomaticAllowlistConfig(t, exitRemote, tunnel.ServiceID)
-	NewRuleSyncService(db).syncNodeRules(exit, nil)
+	syncTestRelay(t, NewRuleSyncService(db), exit, replacement.ID)
 	if admission := exitRemote.admission(admissionName); !admission.Whitelist || len(admission.Matchers) != 0 || !exitRemote.service(tunnel.ServiceID).HasAdmission(admissionName) {
 		t.Fatalf("private-only automatic sources must produce an empty whitelist: %+v", admission)
 	}
@@ -213,6 +199,18 @@ func TestLegacyAllowlistUpdatesLeaveAutomaticMode(t *testing.T) {
 			}
 		}
 	}
+}
+
+func allowlistTunnelRequest(t *testing.T, db *gorm.DB, entryID, exitID uint, endpointBased bool) *dto.CreateTunnelReq {
+	t.Helper()
+	if !endpointBased {
+		return &dto.CreateTunnelReq{Name: "nodes", EntryNodeID: entryID, ExitNodeID: exitID, Protocol: "tcp", RelayPort: 18443}
+	}
+	source := model.GostRule{Name: "source", NodeID: &entryID, Type: model.RuleTypeForward, Role: model.EndpointRoleEntry, Protocol: "tcp", ListenPort: 18001}
+	destination := model.GostRule{Name: "destination", NodeID: &exitID, Type: model.RuleTypeForward, Role: model.EndpointRoleExit, Protocol: "tcp", ListenPort: 18443,
+		Targets: []string{"origin.test:443"}}
+	saveServiceFixtures(t, db, &source, &destination)
+	return &dto.CreateTunnelReq{Name: "endpoints", EntryRuleID: source.ID, ExitRuleID: destination.ID, Protocol: "tcp"}
 }
 
 func assertAutomaticRelayAuth(t *testing.T, entryRemote, exitRemote *lifecycleNode, tunnel *TunnelGroupView) {

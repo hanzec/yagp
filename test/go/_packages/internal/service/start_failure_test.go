@@ -143,7 +143,9 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 
 	_, err = tunnels.UpdateGroupAllowlist(ctx, tunnel.GroupID, []uint{entry.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
-	for _, command := range []string{"GET /config", "POST /config/admissions"} {
+	relay := gost.ServiceConfig{Name: model.RelayServiceName(tunnel.ID), Handler: &gost.HandlerConfig{Type: "relay"}}
+	allowlist := gost.TunnelRelayAllowlistName(relay.Name)
+	for _, command := range []string{"GET /config/admissions/" + allowlist, "POST /config/admissions"} {
 		exitRemote.rejectCommand(command, http.StatusServiceUnavailable)
 		if err := tunnels.StartGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
 			t.Fatalf("tunnel started despite failing %s", command)
@@ -157,7 +159,6 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 	start(bizerrors.ErrNodeTrafficQuotaUnavailable)
 	updateServiceFields(t, db, &exit, map[string]any{"traffic_limit_bytes": 0})
 
-	relay := gost.ServiceConfig{Name: model.RelayServiceName(tunnel.ID), Handler: &gost.HandlerConfig{Type: "relay"}}
 	updateServiceFields(t, db, &tunnel, map[string]any{"status": model.TunnelStatusStopped, "service_id": "", "chain_id": ""})
 	jsonRelay, err := json.Marshal(relay)
 	requireServiceError(t, err, nil)
@@ -169,7 +170,14 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 		t.Fatal("tunnel started despite failing to attach the allowlist")
 	}
 	exitRemote.rejectCommand("PUT /config/services/"+relay.Name, 0)
+	// An earlier attempt created the allowlist before the Relay failed to start.
+	for _, command := range []string{"GET /config", "POST /config/admissions", "PUT /config/admissions/" + allowlist} {
+		exitRemote.rejectCommand(command, http.StatusServiceUnavailable)
+	}
 	start(nil)
+	if exitRemote.admission(allowlist).Name != allowlist || !exitRemote.service(relay.Name).HasAdmission(allowlist) {
+		t.Fatal("retry did not attach the existing allowlist")
+	}
 	entryRemote.rejectCommand("DELETE /config/chains/"+tunnelChainName(tunnel.ID), http.StatusServiceUnavailable)
 	exitRemote.rejectCommand("DELETE /config/services/"+relay.Name, http.StatusServiceUnavailable)
 	if err := tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil {
@@ -188,13 +196,4 @@ func TestTunnelProvisioningRejectsUnavailableEndpoints(t *testing.T) {
 func updateServiceFields(t *testing.T, db *gorm.DB, row any, fields map[string]any) {
 	t.Helper()
 	requireServiceError(t, db.Model(row).Updates(fields).Error, nil)
-}
-
-func (n *lifecycleNode) rejectCommand(command string, code int) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if n.reject == nil {
-		n.reject = make(map[string]int)
-	}
-	n.reject[command] = code
 }

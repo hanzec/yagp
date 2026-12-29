@@ -69,25 +69,17 @@ func TestEndpointTunnelAppliesAndRemovesBothNodeConfigs(t *testing.T) {
 	_, err = tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrExtractHostFailed)
 	requireServiceError(t, db.Model(&exit).Update("address", "198.51.100.21").Error, nil)
-	exitRemote.mu.Lock()
-	exitRemote.reject = map[string]int{"POST /config/services": http.StatusConflict}
-	exitRemote.mu.Unlock()
+	exitRemote.rejectCommand("POST /config/services", http.StatusConflict)
 	_, err = tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelRelayCreateFailed)
-	exitRemote.mu.Lock()
-	delete(exitRemote.reject, "POST /config/services")
-	exitRemote.mu.Unlock()
-	entryRemote.mu.Lock()
-	entryRemote.reject = map[string]int{"POST /config/chains": http.StatusBadGateway}
-	entryRemote.mu.Unlock()
+	exitRemote.rejectCommand("POST /config/services", 0)
+	entryRemote.rejectCommand("POST /config/chains", http.StatusBadGateway)
 	_, err = tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelChainCreateFailed)
 	if len(exitRemote.resources) != 0 {
 		t.Fatalf("failed tunnel leaked resources: %v", exitRemote.resources)
 	}
-	entryRemote.mu.Lock()
-	delete(entryRemote.reject, "POST /config/chains")
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("POST /config/chains", 0)
 	request.AllowlistNodeIDs = []uint{entry.ID}
 	tunnel, err := tunnels.CreateGroup(request, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
@@ -117,9 +109,7 @@ func TestEndpointTunnelAppliesAndRemovesBothNodeConfigs(t *testing.T) {
 	exit.Address = "198.51.100.22"
 	exitNodes := map[uint]*model.GostNode{exit.ID: &exit}
 	chainPath := "PUT /config/chains/" + chain.Name
-	entryRemote.mu.Lock()
-	entryRemote.reject[chainPath] = http.StatusBadGateway
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand(chainPath, http.StatusBadGateway)
 	sync.syncTunnels(client, entry.ID, tunnel.Connections, []gost.ChainConfig{chain}, exitNodes)
 	if addr, _ := entryRemote.chain(chain.Name).TunnelRelayAddress(); addr != "198.51.100.21:9816" {
 		t.Fatalf("failed update did not retain the previous relay address: %q", addr)
@@ -135,9 +125,7 @@ func TestEndpointTunnelAppliesAndRemovesBothNodeConfigs(t *testing.T) {
 	if _, pending := sync.unsavedTunnelConfig.Load(entry.ID); !pending {
 		t.Fatal("failed save was not scheduled for retry")
 	}
-	entryRemote.mu.Lock()
-	delete(entryRemote.reject, "POST /config?format=yaml")
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("POST /config?format=yaml", 0)
 	sync.syncTunnels(client, entry.ID, tunnel.Connections, []gost.ChainConfig{entryRemote.chain(chain.Name)}, exitNodes)
 	if _, pending := sync.unsavedTunnelConfig.Load(entry.ID); pending {
 		t.Fatal("successful retry did not clear pending save")
@@ -151,9 +139,7 @@ func TestEndpointTunnelAppliesAndRemovesBothNodeConfigs(t *testing.T) {
 	requireServiceError(t, db.Model(&exit).Update("status", model.NodeStatusOffline).Error, nil)
 	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), bizerrors.ErrExitNodeOffline)
 	requireServiceError(t, db.Model(&exit).Update("status", model.NodeStatusOnline).Error, nil)
-	entryRemote.mu.Lock()
-	entryRemote.reject["DELETE /config/services/"+forward.Name] = http.StatusBadGateway
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("DELETE /config/services/"+forward.Name, http.StatusBadGateway)
 	if err := tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil || entryRemote.chain(chain.Name).Name == "" {
 		t.Fatal("failed source stop should leave its chain in place")
 	}
@@ -164,9 +150,7 @@ func TestEndpointTunnelAppliesAndRemovesBothNodeConfigs(t *testing.T) {
 	if err := tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent); err == nil || entryRemote.service(forward.Name).Name != "" {
 		t.Fatal("failed chain cleanup must report failure and leave the source stopped")
 	}
-	entryRemote.mu.Lock()
-	delete(entryRemote.reject, "DELETE /config/chains/"+chain.Name)
-	entryRemote.mu.Unlock()
+	entryRemote.rejectCommand("DELETE /config/chains/"+chain.Name, 0)
 	requireServiceError(t, tunnels.StopGroup(tunnel.ID, testAdmin, testIP, testAgent), nil)
 	if entryRemote.service(forward.Name).Name != "" || entryRemote.chain(chain.Name).Name != "" || exitRemote.service(relay.Name).Name != "" {
 		t.Fatal("stopping a tunnel did not remove both node configs")
@@ -212,9 +196,7 @@ func TestEndpointTunnelRetainsLinkForRetryIfNodeCannotSave(t *testing.T) {
 	}
 	_, err = svc.UpdateGroup(rows[0].ID, &dto.UpdateTunnelReq{Name: "retry", EntryRuleID: entryRule.ID, ExitRuleID: exitRule.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrTunnelEndpointSave)
-	exitRemote.mu.Lock()
-	delete(exitRemote.reject, "POST /config?format=yaml")
-	exitRemote.mu.Unlock()
+	exitRemote.rejectCommand("POST /config?format=yaml", 0)
 	_, err = svc.UpdateGroup(rows[0].ID, &dto.UpdateTunnelReq{Name: "retry", EntryRuleID: entryRule.ID, ExitRuleID: exitRule.ID}, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, nil)
 	requireServiceError(t, svc.StartGroup(rows[0].ID, testAdmin, testIP, testAgent), nil)

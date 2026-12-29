@@ -375,7 +375,7 @@ func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient,
 			}
 			members := append(peers, t)
 			if current.Handler.Auther == current.Name {
-				if err := s.allowlist.writeSharedRelayPolicy(exitClient, current.Name, members, nil); err != nil {
+				if err := s.allowlist.writeSharedRelayPolicy(exitClient, current.Name, members); err != nil {
 					return err
 				}
 			} else {
@@ -406,7 +406,7 @@ func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient,
 				return err
 			}
 			relay.Handler.Auth, relay.Handler.Auther = nil, relay.Name
-			if err := s.allowlist.writeSharedRelayPolicy(exitClient, relay.Name, append(peers, t), nil); err != nil {
+			if err := s.allowlist.writeSharedRelayPolicy(exitClient, relay.Name, append(peers, t)); err != nil {
 				return err
 			}
 		} else {
@@ -428,19 +428,8 @@ func (s *TunnelService) provisionEndpointRelay(t *model.GostTunnel, entryClient,
 		}
 		relay.Bypasses = []string{gost.TunnelProbeBypassName}
 	}
-	if t.ExitRule.Role == model.EndpointRoleExit && !sharedAuth {
-		// Prebind unrestricted exits too, so adding members only updates the admission resource.
-		relay.Admission = gost.TunnelRelayAllowlistName(relay.Name)
-		// A new listener must not inherit a former entry's source snapshot.
-		desired, err := s.allowlist.exitAdmission(relay.Name, append(peers, t), nil, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := exitClient.SetAdmission(*desired); err != nil {
-			return err
-		}
-	} else if !sharedAuth {
-		if err := s.allowlist.prepareRelay(exitClient, relay, t); err != nil {
+	if !sharedAuth {
+		if err := s.allowlist.prepareRelay(exitClient, relay, t, peers...); err != nil {
 			return err
 		}
 	}

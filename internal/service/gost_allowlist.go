@@ -88,52 +88,38 @@ func (nodes sourceNodes) addresses(ids []uint, includeLocal bool) []string {
 	return slices.Compact(addresses)
 }
 
-func (s *GostAllowlistService) prepareRelay(client *gost.Client, relay *gost.ServiceConfig, tunnel *model.GostTunnel) error {
-	if !tunnel.AutoAllowlist && len(tunnel.AllowlistNodeIDs) == 0 {
-		return nil
+func (s *GostAllowlistService) relaySourceNodes(tunnels []*model.GostTunnel) (sourceNodes, error) {
+	var ids []uint
+	for _, tunnel := range tunnels {
+		ids = append(ids, relaySourceIDs(tunnel)...)
 	}
-	desired, err := s.relayAdmission(tunnel, nil)
-	if err != nil {
-		return err
-	}
-	if desired == nil {
-		// A rebuilt relay may have a different entry; wait for its addresses instead of reusing an old admission.
-		return nil
-	}
-	current, err := client.GetConfig()
-	if err != nil {
-		return err
-	}
-	if _, err = client.EnsureAdmission(*desired, current.Admissions); err != nil {
-		return err
-	}
-	relay.Admission = gost.TunnelRelayAllowlistName(relay.Name)
-	return nil
+	slices.Sort(ids)
+	return s.sourceNodes(context.Background(), slices.Compact(ids))
 }
 
-func (s *GostAllowlistService) relayAdmission(tunnel *model.GostTunnel, nodes sourceNodes) (*gost.AdmissionConfig, error) {
-	nodeIDs := relaySourceIDs(tunnel)
-	if nodes == nil {
-		var err error
-		nodes, err = s.sourceNodes(context.Background(), nodeIDs)
-		if err != nil {
-			return nil, err
-		}
+func (s *GostAllowlistService) prepareRelay(client *gost.Client, relay *gost.ServiceConfig, tunnel *model.GostTunnel, peers ...*model.GostTunnel) error {
+	sharedExit := tunnel.ExitRule != nil && tunnel.ExitRule.Role == model.EndpointRoleExit
+	members := []*model.GostTunnel{tunnel}
+	if sharedExit {
+		members = append(peers, tunnel)
+	} else if len(relaySourceIDs(tunnel)) == 0 {
+		return nil
 	}
-	addresses := nodes.addresses(nodeIDs, tunnel.AutoAllowlist)
-	if tunnel.AutoAllowlist && len(addresses) == 0 {
-		return nil, nil
+	nodes, err := s.relaySourceNodes(members)
+	if err != nil {
+		return err
 	}
-	// A recovered sole survivor may still own a Relay named after a former peer.
-	name := tunnel.ServiceID
-	if name == "" {
-		name = model.RelayServiceName(tunnel.ID)
+	// A new listener must not inherit a former entry's source snapshot.
+	desired, known := nodes.relayAdmission(relay.Name, members, nil)
+	if !known && !sharedExit {
+		return nil
 	}
-	return &gost.AdmissionConfig{
-		Name:      gost.TunnelRelayAllowlistName(name),
-		Whitelist: len(nodeIDs) > 0,
-		Matchers:  publicRelayMatchers(addresses),
-	}, nil
+	// Prebind unrestricted exits too, so adding members only updates the admission resource.
+	if _, err := client.SetAdmission(desired); err != nil {
+		return err
+	}
+	relay.Admission = desired.Name
+	return nil
 }
 
 func publicRelayMatchers(addresses []string) []string {
@@ -156,48 +142,34 @@ func relaySourceIDs(tunnel *model.GostTunnel) []uint {
 	return tunnel.AllowlistNodeIDs
 }
 
-func (s *GostAllowlistService) exitAdmission(name string, tunnels []*model.GostTunnel, nodes sourceNodes, previous *gost.AdmissionConfig) (*gost.AdmissionConfig, error) {
-	if nodes == nil {
-		var ids []uint
-		for _, tunnel := range tunnels {
-			ids = append(ids, relaySourceIDs(tunnel)...)
-		}
-		slices.Sort(ids)
-		var err error
-		nodes, err = s.sourceNodes(context.Background(), slices.Compact(ids))
-		if err != nil {
-			return nil, err
-		}
-	}
-	admission := &gost.AdmissionConfig{Name: gost.TunnelRelayAllowlistName(name), Whitelist: true, Matchers: []string{}}
+// The boolean distinguishes a missing source report from an explicit unrestricted selection.
+func (nodes sourceNodes) relayAdmission(name string, tunnels []*model.GostTunnel, previous *gost.AdmissionConfig) (gost.AdmissionConfig, bool) {
+	admission := gost.AdmissionConfig{Name: gost.TunnelRelayAllowlistName(name), Matchers: []string{}}
+	var addresses []string
 	known, missing := false, false
 	for _, tunnel := range tunnels {
 		ids := relaySourceIDs(tunnel)
 		if len(ids) == 0 {
-			admission.Whitelist = false
-			admission.Matchers = []string{}
-			return admission, nil
+			return admission, true
 		}
-		addresses := nodes.addresses(ids, tunnel.AutoAllowlist)
-		if tunnel.AutoAllowlist && len(addresses) == 0 {
+		sources := nodes.addresses(ids, tunnel.AutoAllowlist)
+		if tunnel.AutoAllowlist && len(sources) == 0 {
 			missing = true
 			continue
 		}
 		known = true
-		admission.Matchers = append(admission.Matchers, publicRelayMatchers(addresses)...)
+		addresses = append(addresses, sources...)
 	}
+	// A private-only report is known and still requires an empty whitelist.
+	admission.Whitelist = known
 	if missing && previous != nil {
-		if !known {
-			admission.Whitelist = previous.Whitelist
-		}
-		admission.Matchers = append(admission.Matchers, publicRelayMatchers(previous.Matchers)...)
-	} else if !known {
-		// Credentials protect a newly created exit while its entry has not reported an address.
-		admission.Whitelist = false
+		// Keep live sources until every automatic entry has reported its addresses.
+		admission.Whitelist = known || previous.Whitelist
+		addresses = append(addresses, previous.Matchers...)
+		known = true
 	}
-	slices.Sort(admission.Matchers)
-	admission.Matchers = slices.Compact(admission.Matchers)
-	return admission, nil
+	admission.Matchers = publicRelayMatchers(addresses)
+	return admission, known
 }
 
 func (s *GostAllowlistService) writeRelaySources(client *gost.Client, relay *gost.ServiceConfig, tunnels []*model.GostTunnel) error {
@@ -213,106 +185,105 @@ func (s *GostAllowlistService) writeRelaySources(client *gost.Client, relay *gos
 			return fmt.Errorf("live Relay %s is missing admission %s", relay.Name, name)
 		}
 	}
-	desired, err := s.exitAdmission(relay.Name, tunnels, nil, previous)
+	nodes, err := s.relaySourceNodes(tunnels)
 	if err != nil {
 		return err
 	}
-	if !relay.HasAdmission(desired.Name) {
+	desired, _ := nodes.relayAdmission(relay.Name, tunnels, previous)
+	if previous == nil {
 		if desired.Whitelist {
 			return bizerrors.New(10242, "出口 Relay 尚未绑定 IP 白名单，无法在不重载服务的情况下启用来源限制", http.StatusConflict)
 		}
 		return nil
 	}
-	_, err = client.EnsureAdmission(*desired, []gost.AdmissionConfig{*previous})
+	_, err = client.EnsureAdmission(desired, []gost.AdmissionConfig{*previous})
 	return err
 }
 
-func (s *GostAllowlistService) syncRelays(client *gost.Client, current *gost.GostConfig, nodeID uint, tunnels []model.GostTunnel, nodes sourceNodes) (bool, error) {
-	managed := make(map[string]model.GostTunnel)
-	shared := make(map[string][]*model.GostTunnel)
+func (nodes sourceNodes) syncRelays(client *gost.Client, current *gost.GostConfig, nodeID uint, tunnels []model.GostTunnel) (bool, error) {
+	managed := make(map[string][]*model.GostTunnel)
 	for i := range tunnels {
 		tunnel := &tunnels[i]
-		if tunnel.ExitNodeID == nodeID && tunnel.ServiceID != "" &&
-			((tunnel.ExitRuleID == nil && tunnel.ServiceID == model.RelayServiceName(tunnel.ID)) ||
-				(tunnel.ExitRuleID != nil && tunnel.Status == model.TunnelStatusRunning)) {
-			managed[tunnel.ServiceID] = *tunnel
+		if tunnel.ExitNodeID != nodeID || tunnel.ServiceID == "" {
+			continue
 		}
-		if tunnel.ExitNodeID == nodeID && tunnel.ExitRuleID != nil && tunnel.Status == model.TunnelStatusRunning {
-			shared[tunnel.ServiceID] = append(shared[tunnel.ServiceID], tunnel)
+		if tunnel.ExitRuleID == nil {
+			if tunnel.ServiceID != model.RelayServiceName(tunnel.ID) {
+				continue
+			}
+		} else if tunnel.Status != model.TunnelStatusRunning {
+			continue
 		}
+		managed[tunnel.ServiceID] = append(managed[tunnel.ServiceID], tunnel)
+	}
+	if len(managed) == 0 {
+		return false, nil
+	}
+
+	// Give EnsureAdmission only the matching part of the snapshot, preserving first-match order.
+	admissions := make(map[string][]gost.AdmissionConfig, len(current.Admissions))
+	for i, admission := range slices.Backward(current.Admissions) {
+		admissions[admission.Name] = current.Admissions[i : i+1]
 	}
 	var changed bool
 	var syncError error
 	for _, relay := range current.Services {
+		members := managed[relay.Name]
+		if len(members) == 0 {
+			continue
+		}
 		if relay.Handler != nil && relay.Handler.Auther == relay.Name {
-			if users := shared[relay.Name]; len(users) != 0 {
-				syncError = errors.Join(syncError, s.writeSharedRelayPolicy(client, relay.Name, users, nodes))
+			if members[0].ExitRuleID != nil {
+				syncError = errors.Join(syncError, nodes.writeSharedRelayPolicy(client, relay.Name, members))
 			}
 			continue
 		}
-		if users := shared[relay.Name]; len(users) != 0 && users[0].ExitRule != nil && users[0].ExitRule.Role == model.EndpointRoleExit {
-			name := gost.TunnelRelayAllowlistName(relay.Name)
-			if !relay.HasAdmission(name) {
-				// Older unbound listeners are left intact until their normal stop/start.
-				continue
-			}
-			var previous *gost.AdmissionConfig
-			for i := range current.Admissions {
-				if current.Admissions[i].Name == name {
-					previous = &current.Admissions[i]
-					break
-				}
-			}
-			desired, err := s.exitAdmission(relay.Name, users, nodes, previous)
-			if err != nil {
-				syncError = errors.Join(syncError, err)
-				continue
-			}
-			updated, err := client.EnsureAdmission(*desired, current.Admissions)
-			changed = changed || updated
-			syncError = errors.Join(syncError, err)
-			continue
-		}
-		tunnel, managedRelay := managed[relay.Name]
-		if !managedRelay || relay.Handler == nil || relay.Handler.Type != "relay" {
-			continue
-		}
-		admissionName := gost.TunnelRelayAllowlistName(relay.Name)
-		hasAdmission := relay.HasAdmission(admissionName)
-		// Keep an existing per-tunnel binding when clearing the selection to avoid reloading the relay.
-		enabled := tunnel.AutoAllowlist || len(tunnel.AllowlistNodeIDs) > 0 || hasAdmission
-		if enabled {
-			desired, err := s.relayAdmission(&tunnel, nodes)
-			if err != nil {
-				syncError = errors.Join(syncError, fmt.Errorf("%s: %w", relay.Name, err))
-				continue
-			}
-			if desired == nil {
-				// Keep the last known public addresses during a temporary loss of the entry snapshot.
-				i := slices.IndexFunc(current.Admissions, func(admission gost.AdmissionConfig) bool {
-					return admission.Name == admissionName
-				})
-				if !hasAdmission || i < 0 {
-					continue
-				}
-				applied := current.Admissions[i]
-				applied.Matchers = publicRelayMatchers(applied.Matchers)
-				desired = &applied
-			}
-			updated, err := client.EnsureAdmission(*desired, current.Admissions)
-			changed = changed || updated
-			if err != nil {
-				syncError = errors.Join(syncError, fmt.Errorf("%s: %w", relay.Name, err))
-				continue
-			}
-		}
-		if relay.HasAdmission(gost.LegacyRelayAllowlistName) || enabled != hasAdmission {
-			updated, err := client.SetRelayAllowlist(relay.Name, enabled)
-			changed = changed || updated
-			if err != nil {
-				syncError = errors.Join(syncError, fmt.Errorf("%s: %w", relay.Name, err))
-			}
+		name := gost.TunnelRelayAllowlistName(relay.Name)
+		updated, err := nodes.syncRelayAdmission(client, &relay, members, admissions[name])
+		changed = changed || updated
+		if err != nil {
+			syncError = errors.Join(syncError, fmt.Errorf("%s: %w", relay.Name, err))
 		}
 	}
 	return changed, syncError
+}
+
+func (nodes sourceNodes) syncRelayAdmission(client *gost.Client, relay *gost.ServiceConfig, members []*model.GostTunnel, current []gost.AdmissionConfig) (bool, error) {
+	bound := relay.HasAdmission(gost.TunnelRelayAllowlistName(relay.Name))
+	sharedExit := members[0].ExitRule != nil && members[0].ExitRule.Role == model.EndpointRoleExit
+	if sharedExit {
+		// Older unbound listeners are left intact until their normal stop/start.
+		if !bound {
+			return false, nil
+		}
+	} else {
+		if relay.Handler == nil || relay.Handler.Type != "relay" {
+			return false, nil
+		}
+		// Legacy listeners use the last matching tunnel, as in the original per-service lookup.
+		members = members[len(members)-1:]
+	}
+	// Keep a per-tunnel binding when clearing the selection to avoid reloading the relay.
+	enabled := bound || len(relaySourceIDs(members[0])) != 0
+	var changed bool
+	if enabled {
+		var previous *gost.AdmissionConfig
+		if bound && len(current) != 0 {
+			previous = &current[0]
+		}
+		desired, known := nodes.relayAdmission(relay.Name, members, previous)
+		if !known && !sharedExit {
+			return false, nil
+		}
+		updated, err := client.EnsureAdmission(desired, current)
+		if err != nil || sharedExit {
+			return updated, err
+		}
+		changed = updated
+	}
+	if relay.HasAdmission(gost.LegacyRelayAllowlistName) || enabled != bound {
+		updated, err := client.SetRelayAllowlist(relay.Name, enabled)
+		return changed || updated, err
+	}
+	return changed, nil
 }
