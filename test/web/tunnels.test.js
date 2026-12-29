@@ -7,7 +7,7 @@ import { getGostRulesets } from '@/api/system'
 import { getRuleList } from '@/api/rule'
 import { createTunnel, deleteTunnel, getTunnelList, startTunnel, stopTunnel, testTunnel, updateTunnel } from '@/api/tunnel'
 import {
-  button, changePage, choose, command, createTunnelRouter, dialog, field,
+  button, nextPage, choose, command, createTunnelRouter, dialog, field,
   findProtocolOption, mountInventory as mountInventoryView, result, row, select, selectField
 } from './inventory-fixtures'
 
@@ -222,8 +222,14 @@ describe('Tunnel management by connected paths', () => {
     await flushPromises()
     expect(wrapper.findAll('.tunnel-list-row')).toHaveLength(10)
     const requests = getTunnelList.mock.calls.length
-    await changePage(wrapper, 2)
+    expect(wrapper.find('[aria-label="隧道列表分页"]').exists()).toBe(true)
+    await nextPage(wrapper)
     expect(wrapper.findAll('.tunnel-list-row')).toHaveLength(2)
+    expect(getTunnelList).toHaveBeenCalledTimes(requests)
+    const pageSize = wrapper.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '每页隧道数')
+    expect(pageSize).toBeDefined()
+    await choose(pageSize, 20)
+    expect(wrapper.findAll('.tunnel-list-row')).toHaveLength(links.length)
     expect(getTunnelList).toHaveBeenCalledTimes(requests)
     await wrapper.get('#tunnel-keyword').setValue('Matching stopped')
     await wrapper.get('form[aria-label="筛选隧道"]').trigger('submit')
@@ -429,11 +435,6 @@ describe('Relay tunnel inventory', () => {
     await vi.advanceTimersByTimeAsync(5000)
     expect(getTunnelList).toHaveBeenCalledTimes(3)
 
-    const requests = getTunnelList.mock.calls.length
-    const pageSize = wrapper.findAllComponents(ElSelect).find(item => item.props('ariaLabel') === '每页隧道数')
-    expect(pageSize).toBeDefined()
-    await choose(pageSize, 20)
-    expect(getTunnelList).toHaveBeenCalledTimes(requests)
     await choose(select(wrapper, 'tunnel-node'), 4)
     await choose(select(wrapper, 'inventory-status'), 'running')
     await wrapper.get('#tunnel-keyword').setValue('  office  ')

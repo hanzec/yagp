@@ -151,21 +151,17 @@
         </table>
       </div>
 
-      <div v-if="total" class="ops-pagination inventory-pagination">
-        <span class="ops-muted">共 {{ total }} 条隧道</span>
-        <div class="inventory-page-controls">
-          <el-select v-model="pageSize" class="inventory-page-size" aria-label="每页隧道数" @change="page = 1">
-            <el-option v-for="size in [10, 20, 50, 100]" :key="size" :label="size + ' 条/页'" :value="size" />
-          </el-select>
-          <el-pagination
-            v-model:current-page="page"
-            :page-size="pageSize"
-            :total="total"
-            :pager-count="5"
-            layout="prev, pager, next"
-          />
-        </div>
-      </div>
+      <InventoryPagination
+        v-if="total"
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        label="隧道"
+        separate-size
+        @size-change="page = 1"
+      >
+        共 {{ total }} 条隧道
+      </InventoryPagination>
     </section>
 
     <TunnelTestDialog
@@ -341,6 +337,7 @@ import { confirmPanelAction } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, targetStrategies } from '@/utils/target-policy'
 import { ArrowDown, Connection, Plus, Right, Search, VideoPause, VideoPlay, Warning } from '@element-plus/icons-vue'
+import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import { createTunnel, updateTunnel, deleteTunnel, startTunnel, stopTunnel, testTunnel } from '@/api/tunnel'
 import { useRoutingNodes } from '@/utils/routing-nodes'

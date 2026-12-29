@@ -149,22 +149,18 @@
         </table>
       </div>
 
-      <div v-if="total" class="ops-pagination inventory-pagination">
-        <span class="ops-muted">共 {{ total }} 个节点</span>
-        <div class="inventory-page-controls">
-          <el-select v-model="pageSize" class="inventory-page-size" aria-label="每页节点数" @change="handleSearch">
-            <el-option v-for="size in [10, 20, 50, 100]" :key="size" :label="size + ' 条/页'" :value="size" />
-          </el-select>
-          <el-pagination
-            v-model:current-page="page"
-            :page-size="pageSize"
-            :total="total"
-            :pager-count="5"
-            layout="prev, pager, next"
-            @current-change="fetchData()"
-          />
-        </div>
-      </div>
+      <InventoryPagination
+        v-if="total"
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        label="节点"
+        separate-size
+        @size-change="handleSearch"
+        @current-change="fetchData()"
+      >
+        共 {{ total }} 个节点
+      </InventoryPagination>
     </section>
 
     <PanelDialog
@@ -281,6 +277,7 @@ import { ElMessage } from 'element-plus'
 import { ArrowRight, CopyDocument, Monitor, Plus, Search } from '@element-plus/icons-vue'
 import { useInventoryList, useInventoryPolling } from '@/utils/inventory-list'
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
+import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import NodeDetails from '@/components/NodeDetails.vue'
 import NodeRegionFlag from '@/components/NodeRegionFlag.vue'

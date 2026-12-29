@@ -2,7 +2,7 @@
   <div class="ops-page">
     <MetricStrip label="端点摘要" :items="summary" />
 
-    <section class="ops-panel rule-panel" aria-labelledby="rule-list-title" :aria-busy="loading">
+    <section class="ops-panel list-panel" aria-labelledby="rule-list-title" :aria-busy="loading">
       <InventoryToolbar filter-label="端点筛选" @submit="applyFilters">
         <template #title>
           <h2 id="rule-list-title">端点</h2>
@@ -35,12 +35,12 @@
       </InventoryToolbar>
 
       <p v-if="nodeOptionsLoading && !dialogVisible" class="rule-node-status ops-muted" role="status">正在加载节点选项…</p>
-      <div v-else-if="nodeOptionsError && !dialogVisible" class="rule-error" role="alert">
+      <div v-else-if="nodeOptionsError && !dialogVisible" class="list-error" role="alert">
         <span>无法加载节点选项，请重新加载后按节点筛选或创建端点。</span>
         <el-button @click="fetchNodes">重新加载节点</el-button>
       </div>
 
-      <div v-if="listError" class="rule-error" role="alert">
+      <div v-if="listError" class="list-error" role="alert">
         <div>
           <strong>端点加载失败</strong>
           <p>{{ ruleList.length ? '下方保留了上次获取的结果。' : '请检查连接后重试。' }}</p>
@@ -48,8 +48,8 @@
         <el-button :loading="loading" @click="fetchData()">重试</el-button>
       </div>
 
-      <div v-if="!ruleList.length && loading" class="rule-placeholder" role="status">正在读取端点…</div>
-      <div v-else-if="!ruleList.length && !listError" class="rule-placeholder">
+      <div v-if="!ruleList.length && loading" class="list-placeholder" role="status">正在读取端点…</div>
+      <div v-else-if="!ruleList.length && !listError" class="list-placeholder">
         <el-icon aria-hidden="true"><Switch /></el-icon>
         <strong>{{ hasFilters ? '没有匹配的端点' : '还没有端点' }}</strong>
         <p>{{ hasFilters ? '调整条件，或清除当前筛选查看全部端点。' : '创建端点以设置监听地址，再到隧道管理建立转发路径。' }}</p>
@@ -58,12 +58,12 @@
 
       <div
         v-if="ruleList.length"
-        class="ops-table-scroll rule-table-scroll"
+        class="ops-table-scroll list-table-scroll"
         tabindex="0"
         role="region"
         aria-label="端点列表"
       >
-        <table class="rule-table" role="table">
+        <table class="list-table" role="table">
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">端点</th>
@@ -148,18 +148,15 @@
         </table>
       </div>
 
-      <footer v-if="ruleList.length || total > 0" class="ops-pagination rule-pagination">
-        <span class="ops-muted">共 {{ total }} 个{{ hasFilters ? '匹配端点' : '端点' }}</span>
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          :pager-count="5"
-          layout="sizes, prev, pager, next"
-          aria-label="端点列表分页"
-        />
-      </footer>
+      <InventoryPagination
+        v-if="ruleList.length || total > 0"
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        label="端点"
+      >
+        共 {{ total }} 个{{ hasFilters ? '匹配端点' : '端点' }}
+      </InventoryPagination>
     </section>
 
     <PanelDialog
@@ -169,7 +166,7 @@
       destroy-on-close
     >
       <p v-if="nodeOptionsLoading" class="rule-dialog-node-status ops-muted" role="status">正在加载节点选项…</p>
-      <div v-else-if="nodeOptionsError" class="rule-error rule-dialog-node-status" role="alert">
+      <div v-else-if="nodeOptionsError" class="list-error rule-dialog-node-status" role="alert">
         <span>无法加载节点选项，请重新加载后选择所在节点。</span>
         <el-button @click="fetchNodes">重新加载节点</el-button>
       </div>
@@ -281,6 +278,7 @@ import { confirmPanelAction } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, targetRoutingFields, targetRoutingPayload } from '@/utils/target-policy'
 import { ArrowDown, CircleCheck, Plus, Search, Switch, VideoPause, Warning } from '@element-plus/icons-vue'
+import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import { useRoutingNodes } from '@/utils/routing-nodes'
 import { checkRuleListener, createRule, deleteRule, getRuleList, startRule, stopRule, updateRule } from '@/api/rule'
@@ -513,11 +511,9 @@ const handleRowCommand = async (row, command) => {
 useInventoryPolling(fetchData)
 </script>
 
-<style scoped>
-.rule-panel {
-  min-width: 0;
-}
+<style scoped src="../list-table.css"></style>
 
+<style scoped>
 .rule-form-section header p {
   margin: 4px 0 0;
   font-size: var(--ops-text-body);
@@ -527,53 +523,8 @@ useInventoryPolling(fetchData)
   margin-left: 0;
 }
 
-.rule-table-scroll {
-  border-top: 1px solid var(--ops-border);
-}
-
-.rule-table {
-  width: 100%;
-  min-width: 830px;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: var(--ops-text-body);
-}
-
-.rule-table th,
-.rule-table td {
-  padding: 14px 12px;
-  vertical-align: middle;
-}
-
-.rule-table th:first-child,
-.rule-table td:first-child {
-  padding-left: var(--ops-card-padding);
-}
-
-.rule-table th:last-child,
-.rule-table td:last-child {
-  padding-right: var(--ops-card-padding);
-}
-
-.rule-table thead {
-  color: var(--ops-muted);
-  background: var(--ops-inset);
-}
-
-.rule-table thead th {
-  font-size: var(--ops-text-xs);
-  font-weight: var(--ops-weight-semibold);
-  white-space: nowrap;
-}
-
-.rule-table tbody tr + tr {
-  border-top: 1px solid var(--ops-border);
-}
-
-.rule-table tbody tr:hover,
-.rule-table tbody tr:focus-within {
-  background: var(--ops-raised);
-}
+.list-table { --list-table-width: 830px; }
+.list-error { flex-wrap: wrap; }
 
 .rule-name {
   min-width: 120px;
@@ -629,62 +580,9 @@ useInventoryPolling(fetchData)
   padding: 4px 7px;
 }
 
-.rule-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 12px var(--ops-card-padding);
-  border-top: 1px solid var(--ops-border);
-  font-size: var(--ops-text-sm);
-}
-
-.rule-pagination :deep(.el-pagination) {
-  max-width: 100%;
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.rule-placeholder {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 36px 16px;
-  border-top: 1px solid var(--ops-border);
-  color: var(--ops-muted);
-  text-align: center;
-}
-
-.rule-placeholder .el-icon {
-  color: var(--ops-accent);
-  font-size: 24px;
-}
-
-.rule-placeholder strong {
-  color: var(--ops-text);
-}
-
-.rule-placeholder p,
-.rule-error p {
-  margin: 0;
-}
-
-.rule-error {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px var(--ops-card-padding);
-  border-top: 1px solid var(--ops-border);
-  color: var(--ops-warning);
-  font-size: var(--ops-text-body);
-}
-
 .rule-node-status { padding: 12px 20px; font-size: .875rem; }
 .rule-dialog-node-status { margin: 0 0 14px; }
-.rule-error.rule-dialog-node-status { border: 1px solid var(--ops-border); border-radius: 8px; background: var(--ops-inset); }
+.list-error.rule-dialog-node-status { border: 1px solid var(--ops-border); border-radius: 8px; background: var(--ops-inset); }
 
 .rule-editor {
   display: grid;
@@ -731,57 +629,9 @@ useInventoryPolling(fetchData)
 }
 
 @media (max-width: 700px) {
-  .rule-pagination,
-  .rule-node-status,
-  .rule-error {
+  .rule-node-status {
     padding-left: var(--ops-card-padding);
     padding-right: var(--ops-card-padding);
-  }
-
-  .rule-table {
-    display: block;
-    min-width: 0;
-  }
-
-  .rule-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .rule-table tbody {
-    display: block;
-  }
-
-  .rule-table tbody tr {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 16px;
-    padding: 14px;
-  }
-
-  .rule-table tbody th,
-  .rule-table tbody td {
-    min-width: 0;
-    max-width: none;
-    padding: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .rule-table tbody th:first-child,
-  .rule-table tbody td:last-child {
-    padding: 0;
-  }
-
-  .rule-table td[data-label]::before {
-    display: block;
-    margin-bottom: 4px;
-    color: var(--ops-muted);
-    font-size: var(--ops-text-xs);
-    content: attr(data-label);
   }
 
   .rule-name,
@@ -797,9 +647,7 @@ useInventoryPolling(fetchData)
 
   .rule-row-actions .el-button,
   .rule-editor :deep(.el-input__wrapper),
-  .rule-editor :deep(.el-select__wrapper),
-  .rule-pagination :deep(.el-pagination button),
-  .rule-pagination :deep(.el-pager li) {
+  .rule-editor :deep(.el-select__wrapper) {
     min-height: 44px;
   }
 }

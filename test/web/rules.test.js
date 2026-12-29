@@ -6,7 +6,10 @@ import { getRoutingNodes } from '@/api/node'
 import { getGostRulesets } from '@/api/system'
 import request from '@/utils/request'
 import { checkRuleListener, createRule, deleteRule, getRuleList, startRule, stopRule, updateRule } from '@/api/rule'
-import { button, changePage, choose, command, dialog as editDialog, field, findProtocolOption, mountInventory, result, row, select, selectField } from './inventory-fixtures'
+import {
+  button, nextPage, changePageSize, choose, command, dialog as editDialog, field,
+  findProtocolOption, mountInventory, result, row, select, selectField
+} from './inventory-fixtures'
 
 vi.mock('@/api/node', () => ({ getRoutingNodes: vi.fn() }))
 vi.mock('@/api/system', () => ({ getGostRulesets: vi.fn() }))
@@ -205,7 +208,7 @@ describe('forwarding rule inventory', () => {
     expect(row(wrapper, 'Unlinked port').text()).toContain('未知节点')
     expect(row(wrapper, 'Unlinked port').get('.rule-traffic-total').text()).toBe('0 B')
 
-    await changePage(wrapper, 2)
+    await nextPage(wrapper)
     expect(getRuleList).toHaveBeenLastCalledWith({ page: 2, pageSize: 10, keyword: '', node_id: '', status: '' })
     getRuleList.mockRejectedValueOnce(new Error('offline'))
     await vi.advanceTimersByTimeAsync(5000)
@@ -219,12 +222,29 @@ describe('forwarding rule inventory', () => {
     await wrapper.get('form[aria-label="端点筛选"]').trigger('submit')
     await flushPromises()
     expect(getRuleList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: 'office', node_id: 4, status: 'running' })
-    expect(wrapper.get('.rule-placeholder').text()).toContain('没有匹配的端点')
+    expect(wrapper.get('.list-placeholder').text()).toContain('没有匹配的端点')
     getRuleList.mockResolvedValueOnce(result())
     await button(wrapper, '清除筛选').trigger('click')
     await flushPromises()
     expect(getRuleList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', node_id: '', status: '' })
-    expect(wrapper.get('.rule-placeholder').text()).toContain('还没有端点')
+    expect(wrapper.get('.list-placeholder').text()).toContain('还没有端点')
+  })
+
+  it('changes the page size once using the applied endpoint filters and current page', async () => {
+    const wrapper = mountInventory(Rules)
+    await flushPromises()
+    await wrapper.get('#rule-keyword').setValue('HTTPS')
+    await choose(select(wrapper, 'rule-node'), entryNode.id)
+    await wrapper.get('form[aria-label="端点筛选"]').trigger('submit')
+    await flushPromises()
+    await nextPage(wrapper)
+    await wrapper.get('#rule-keyword').setValue('draft')
+
+    getRuleList.mockClear()
+    await changePageSize(wrapper, 20, '端点列表分页')
+    expect(getRuleList).toHaveBeenCalledExactlyOnceWith({
+      page: 2, pageSize: 20, keyword: 'HTTPS', node_id: entryNode.id, status: ''
+    })
   })
 
   it('lets a slow background refresh finish before polling again', async () => {
@@ -293,8 +313,8 @@ describe('forwarding rule inventory', () => {
     await flushPromises()
     const older = Promise.withResolvers()
     getRuleList.mockReturnValueOnce(older.promise).mockResolvedValueOnce(result([relayRule], 40))
-    await changePage(wrapper, 2)
-    await changePage(wrapper, 3)
+    await nextPage(wrapper)
+    await nextPage(wrapper)
     older.resolve(result([direct], 40))
     await flushPromises()
     expect(wrapper.get('tbody').text()).toContain('DNS')

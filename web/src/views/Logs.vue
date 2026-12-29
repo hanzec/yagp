@@ -6,7 +6,7 @@
 
     <MetricStrip label="审计记录摘要" :items="summary" />
 
-    <section class="ops-panel audit-panel" aria-labelledby="audit-title" :aria-busy="loading">
+    <section class="ops-panel list-panel" aria-labelledby="audit-title" :aria-busy="loading">
       <header class="audit-section-head">
         <div class="audit-section-heading">
           <span class="audit-mark"><el-icon aria-hidden="true"><Document /></el-icon></span>
@@ -42,7 +42,7 @@
         </div>
       </form>
 
-      <div v-if="listError" class="audit-error" role="alert">
+      <div v-if="listError" class="list-error" role="alert">
         <div>
           <strong>日志加载失败</strong>
           <p>{{ logList.length ? '下方保留了上次获取的记录。' : '请检查连接后重试。' }}</p>
@@ -50,8 +50,8 @@
         <el-button :loading="loading" @click="fetchData()">重试</el-button>
       </div>
 
-      <div v-if="!logList.length && loading" class="audit-placeholder" role="status">正在读取操作日志…</div>
-      <div v-else-if="!logList.length && !listError" class="audit-placeholder">
+      <div v-if="!logList.length && loading" class="list-placeholder" role="status">正在读取操作日志…</div>
+      <div v-else-if="!logList.length && !listError" class="list-placeholder">
         <el-icon aria-hidden="true"><Document /></el-icon>
         <strong>{{ hasFilters ? '没有匹配的记录' : '还没有操作记录' }}</strong>
         <p>{{ hasFilters ? '修改筛选条件，或清除筛选查看全部记录。' : '管理员变更与系统自动升级事件会记录在这里。' }}</p>
@@ -60,12 +60,12 @@
 
       <div
         v-if="logList.length"
-        class="ops-table-scroll audit-table-scroll"
+        class="ops-table-scroll list-table-scroll"
         tabindex="0"
         role="region"
         aria-label="操作日志列表"
       >
-        <table class="audit-table" role="table">
+        <table class="list-table" role="table">
           <thead role="rowgroup">
             <tr role="row">
               <th scope="col" role="columnheader">操作时间</th>
@@ -103,18 +103,15 @@
         </table>
       </div>
 
-      <footer v-if="logList.length || total > 0" class="ops-pagination audit-pagination">
-        <span class="ops-muted">共 {{ total }} 条{{ hasFilters ? '匹配' : '记录' }}</span>
-        <el-pagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          :pager-count="5"
-          layout="sizes, prev, pager, next"
-          aria-label="日志列表分页"
-        />
-      </footer>
+      <InventoryPagination
+        v-if="logList.length || total > 0"
+        v-model:page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        label="日志"
+      >
+        共 {{ total }} 条{{ hasFilters ? '匹配' : '记录' }}
+      </InventoryPagination>
     </section>
 
     <PanelDialog
@@ -172,6 +169,7 @@ import PanelDialog from '@/components/PanelDialog.vue'
 import { computed, ref } from 'vue'
 import { usePagedInventory } from '@/utils/inventory-list'
 import { Collection, Delete, Document, Refresh, Search, User } from '@element-plus/icons-vue'
+import InventoryPagination from '@/components/InventoryPagination.vue'
 import MetricStrip from '@/components/MetricStrip.vue'
 import PageActions from '@/components/PageActions.vue'
 import { getLogList } from '@/api/log'
@@ -208,11 +206,9 @@ const openRecord = row => {
 }
 </script>
 
-<style scoped>
-.audit-panel {
-  min-width: 0;
-}
+<style scoped src="../list-table.css"></style>
 
+<style scoped>
 .audit-section-head,
 .audit-section-heading,
 .audit-filter-actions {
@@ -280,53 +276,9 @@ const openRecord = row => {
   margin-left: 0;
 }
 
-.audit-table-scroll {
-  border-top: 1px solid var(--ops-border);
-}
-
-.audit-table {
-  width: 100%;
-  min-width: 670px;
-  border-collapse: collapse;
-  text-align: left;
-  font-size: var(--ops-text-body);
-}
-
-.audit-table th,
-.audit-table td {
-  padding: 14px 12px;
-  vertical-align: middle;
-  overflow-wrap: anywhere;
-}
-
-.audit-table th:first-child {
-  padding-left: var(--ops-card-padding);
-}
-
-.audit-table th:last-child,
-.audit-table td:last-child {
-  padding-right: var(--ops-card-padding);
-}
-
-.audit-table thead {
-  color: var(--ops-muted);
-  background: var(--ops-inset);
-}
-
-.audit-table thead th {
-  font-size: var(--ops-text-xs);
-  font-weight: var(--ops-weight-semibold);
-  white-space: nowrap;
-}
-
-.audit-table tbody tr + tr {
-  border-top: 1px solid var(--ops-border);
-}
-
-.audit-table tbody tr:hover,
-.audit-table tbody tr:focus-within {
-  background: var(--ops-raised);
-}
+.list-table { --list-table-width: 670px; }
+.list-table th,
+.list-table td { overflow-wrap: anywhere; }
 
 .audit-when {
   min-width: 144px;
@@ -358,58 +310,6 @@ const openRecord = row => {
   min-height: 28px;
   padding: 2px 0;
   color: var(--ops-accent);
-}
-
-.audit-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 12px var(--ops-card-padding);
-  border-top: 1px solid var(--ops-border);
-  font-size: var(--ops-text-sm);
-}
-
-.audit-pagination :deep(.el-pagination) {
-  max-width: 100%;
-  flex-wrap: wrap;
-  row-gap: 8px;
-}
-
-.audit-placeholder {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 36px 16px;
-  border-top: 1px solid var(--ops-border);
-  color: var(--ops-muted);
-  text-align: center;
-}
-
-.audit-placeholder .el-icon {
-  color: var(--ops-accent);
-  font-size: 24px;
-}
-
-.audit-placeholder strong {
-  color: var(--ops-text);
-}
-
-.audit-placeholder p,
-.audit-error p {
-  margin: 0;
-}
-
-.audit-error {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  padding: 12px var(--ops-card-padding);
-  border-top: 1px solid var(--ops-border);
-  color: var(--ops-warning);
-  font-size: var(--ops-text-body);
 }
 
 .audit-record {
@@ -461,56 +361,9 @@ const openRecord = row => {
 
 @media (max-width: 700px) {
   .audit-section-head,
-  .audit-filters,
-  .audit-pagination,
-  .audit-error {
+  .audit-filters {
     padding-left: var(--ops-card-padding);
     padding-right: var(--ops-card-padding);
-  }
-
-  .audit-table {
-    display: block;
-    min-width: 0;
-  }
-
-  .audit-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .audit-table tbody {
-    display: block;
-  }
-
-  .audit-table tbody tr {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 16px;
-    padding: 14px;
-  }
-
-  .audit-table tbody th,
-  .audit-table tbody td {
-    min-width: 0;
-    max-width: none;
-    padding: 0;
-  }
-
-  .audit-table tbody th:first-child,
-  .audit-table tbody td:last-child {
-    padding: 0;
-  }
-
-  .audit-table td[data-label]::before {
-    display: block;
-    margin-bottom: 4px;
-    color: var(--ops-muted);
-    font-size: var(--ops-text-xs);
-    content: attr(data-label);
   }
 
   .audit-when,
@@ -521,9 +374,7 @@ const openRecord = row => {
   .audit-detail-cell .el-button,
   .audit-filter-actions .el-button,
   .audit-filters :deep(.el-input__wrapper),
-  .audit-filters :deep(.el-select__wrapper),
-  .audit-pagination :deep(.el-pagination button),
-  .audit-pagination :deep(.el-pager li) {
+  .audit-filters :deep(.el-select__wrapper) {
     min-height: 44px;
   }
 }

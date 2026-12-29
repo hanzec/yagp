@@ -3,7 +3,7 @@ import { ElOption } from 'element-plus'
 import { describe, expect, it, vi } from 'vitest'
 import Logs from '@/views/Logs.vue'
 import { getLogList } from '@/api/log'
-import { button, changePage, choose, mountInventory, result, select } from './inventory-fixtures'
+import { button, nextPage, changePageSize, choose, mountInventory, result, select } from './inventory-fixtures'
 
 vi.mock('@/api/log', () => ({ getLogList: vi.fn() }))
 
@@ -84,7 +84,7 @@ describe('audit logs', () => {
     await flushPromises()
     expect(wrapper.get('tbody').text()).toContain('alice')
 
-    await changePage(wrapper, 2)
+    await nextPage(wrapper)
     expect(getLogList).toHaveBeenLastCalledWith({
       page: 2, pageSize: 10, username: '', action: '', resource_type: ''
     })
@@ -103,14 +103,32 @@ describe('audit logs', () => {
     expect(getLogList).toHaveBeenLastCalledWith({
       page: 1, pageSize: 10, username: 'alice', action: 'delete', resource_type: 'rule'
     })
-    expect(wrapper.get('.audit-placeholder').text()).toContain('没有匹配的记录')
+    expect(wrapper.get('.list-placeholder').text()).toContain('没有匹配的记录')
     getLogList.mockResolvedValueOnce(result())
     await button(wrapper, '清除筛选').trigger('click')
     await flushPromises()
     expect(getLogList).toHaveBeenLastCalledWith({
       page: 1, pageSize: 10, username: '', action: '', resource_type: ''
     })
-    expect(wrapper.get('.audit-placeholder').text()).toContain('还没有操作记录')
+    expect(wrapper.get('.list-placeholder').text()).toContain('还没有操作记录')
+  })
+
+  it('changes the page size once using the applied log filters and current page', async () => {
+    getLogList.mockResolvedValue(result(auditRecords, 40))
+    const wrapper = mountInventory(Logs)
+    await flushPromises()
+    await wrapper.get('#audit-user').setValue('alice')
+    await choose(select(wrapper, 'audit-action'), 'delete')
+    await wrapper.get('form[aria-label="日志筛选"]').trigger('submit')
+    await flushPromises()
+    await nextPage(wrapper)
+    await wrapper.get('#audit-user').setValue('draft')
+
+    getLogList.mockClear()
+    await changePageSize(wrapper, 20, '日志列表分页')
+    expect(getLogList).toHaveBeenCalledExactlyOnceWith({
+      page: 2, pageSize: 20, username: 'alice', action: 'delete', resource_type: ''
+    })
   })
 
   it.each(['resolve', 'reject'])('ignores an obsolete request that later %ss', async finish => {
@@ -120,8 +138,8 @@ describe('audit logs', () => {
 
     const older = Promise.withResolvers()
     getLogList.mockReturnValueOnce(older.promise).mockResolvedValueOnce(result([{ id: 77, username: 'latest' }], 40))
-    await changePage(wrapper, 2)
-    await changePage(wrapper, 3)
+    await nextPage(wrapper)
+    await nextPage(wrapper)
     older[finish](finish === 'resolve' ? result([{ id: 88, username: 'obsolete' }]) : new Error('obsolete'))
     await flushPromises()
     expect(wrapper.get('tbody').text()).toContain('latest')

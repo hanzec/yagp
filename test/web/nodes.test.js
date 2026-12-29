@@ -381,17 +381,19 @@ describe('node inventory', () => {
     expect(cells[4][5].text()).toBe('本期用量0.00 GB / 1.07 GB')
 
     const [status, pageSize] = view.findAllComponents(ElSelect)
+    expect(pageSize.props('ariaLabel')).toBe('每页节点数')
     status.vm.$emit('update:modelValue', 'online')
     status.vm.$emit('change', 'online')
     await flushPromises()
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, keyword: '', status: 'online', tag: '' })
-    await view.get('button.btn-next').trigger('click')
+    await view.get('[aria-label="节点列表分页"] button.btn-next').trigger('click')
     await flushPromises()
     expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 2, pageSize: 10, keyword: '', status: 'online', tag: '' })
+    api.getNodeList.mockClear()
     pageSize.vm.$emit('update:modelValue', 20)
     pageSize.vm.$emit('change', 20)
     await flushPromises()
-    expect(api.getNodeList).toHaveBeenLastCalledWith({ page: 1, pageSize: 20, keyword: '', status: 'online', tag: '' })
+    expect(api.getNodeList).toHaveBeenCalledExactlyOnceWith({ page: 1, pageSize: 20, keyword: '', status: 'online', tag: '' })
   })
 
   it('shows connected nodes that need an upgrade in yellow and updates the detail after the upgrade', async () => {

@@ -1,6 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import { ElDropdown, ElFormItem, ElMessage, ElMessageBox, ElPagination, ElSelect } from 'element-plus'
-import { defineComponent, h, nextTick } from 'vue'
+import { defineComponent, h } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 
@@ -13,11 +13,6 @@ const Dialog = defineComponent({
       ? h('section', { role: 'dialog', 'aria-label': props.title }, [slots.default?.(), slots.footer?.()])
       : null
   }
-})
-
-const Pagination = defineComponent({
-  props: ['currentPage', 'pageSize', 'total'],
-  render: () => h('nav')
 })
 
 enableAutoUnmount(afterEach)
@@ -53,7 +48,7 @@ export async function createTunnelRouter(view) {
 export function mountInventory(view, plugins = []) {
   return mount(view, {
     attachTo: document.body,
-    global: { plugins, stubs: { ElDialog: Dialog, ElPagination: Pagination, RouterLink: RouterLinkStub } }
+    global: { plugins, stubs: { ElDialog: Dialog, RouterLink: RouterLinkStub } }
   })
 }
 
@@ -94,12 +89,15 @@ export async function choose(wrapper, value) {
   await flushPromises()
 }
 
-export async function changePage(wrapper, value) {
-  const pagination = wrapper.getComponent(ElPagination)
-  pagination.vm.$emit('update:current-page', value)
-  await nextTick()
-  pagination.vm.$emit('current-change', value)
+export async function nextPage(wrapper) {
+  await wrapper.getComponent(ElPagination).get('button.btn-next').trigger('click')
   await flushPromises()
+}
+
+export async function changePageSize(wrapper, value, label) {
+  const pagination = wrapper.getComponent(ElPagination)
+  expect(pagination.attributes('aria-label')).toBe(label)
+  await choose(pagination.getComponent(ElSelect), value)
 }
 
 export async function command(wrapper, value) {
