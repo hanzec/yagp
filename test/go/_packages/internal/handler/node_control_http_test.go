@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"yagp/internal/buildinfo"
+	bizerrors "yagp/internal/errors"
 	"yagp/internal/model"
 	"yagp/internal/repository"
 	"yagp/internal/service"
@@ -454,7 +455,9 @@ func TestNodeHTTPBridgeOperations(t *testing.T) {
 	if len(cfg.Services) != 1 || cfg.Services[0].Name != "visible-service" {
 		t.Fatalf("returned Gost config: %+v", cfg)
 	}
-	f.request(t, "GET", "/nodes/999/config", "", 500)
+	if reply := f.request(t, "GET", "/nodes/999/config", "", http.StatusNotFound); reply.Code != bizerrors.ErrNodeNotFound.Code {
+		t.Fatalf("missing node config: %+v", reply)
+	}
 	for _, item := range []struct{ method, suffix string }{
 		{"GET", "/gost/service"}, {"POST", "/gost/restart"}, {"GET", "/gost/logs"},
 		{"GET", "/nft"}, {"GET", "/firewall"},

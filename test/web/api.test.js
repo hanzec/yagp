@@ -48,12 +48,12 @@ describe('panel API contracts', () => {
       { ...timeout, ...silent, data: calibration }],
     ['registration token', () => node.issueNodeRegistrationToken(42), 'post', '/nodes/42/registration-token', silent],
     ['Gost status', () => node.getGostService(42), 'get', '/nodes/42/gost/service', silent],
-    ['restart Gost', () => node.restartGostService(42), 'post', '/nodes/42/gost/restart', { ...timeout, ...silent }],
+    ['restart Gost', () => node.restartGostService(42), 'post', '/nodes/42/gost/restart', { ...timeout, ...silent, data: null }],
     ['Gost logs', () => node.getGostLogs(42), 'get', '/nodes/42/gost/logs', silent],
     ['nft config preview', () => node.getNodeNftConfig(42), 'get', '/nodes/42/nft', silent],
     ['node firewall status', () => node.getNodeFirewallStatus(42), 'get', '/nodes/42/firewall', silent],
     ['node upgrade status', () => node.getNodeUpgradeStatus(42), 'get', '/nodes/42/upgrade', silent],
-    ['start upgrade', () => node.upgradeNodeComponent(42, 'daemon'), 'post', '/nodes/42/upgrade/daemon', { ...timeout, ...silent }],
+    ['start upgrade', () => node.upgradeNodeComponent(42, 'daemon'), 'post', '/nodes/42/upgrade/daemon', { ...timeout, ...silent, data: null }],
     ['rule list', () => rule.getRuleList(filters), 'get', '/rules', { params: filters }],
     ['create rule', () => rule.createRule(body), 'post', '/rules', { data: body }],
     ['check rule listener', () => rule.checkRuleListener(5), 'post', '/rules/5/listener-check', { silentError: true }],
@@ -92,7 +92,8 @@ describe('panel API contracts', () => {
     const [config] = adapter.mock.calls[0]
     const { data, signal: expectedSignal, ...options } = expected
     expect(config).toEqual(expect.objectContaining({ baseURL: '/api/v1', method, url, ...options }))
-    if (data) expect(JSON.parse(config.data)).toEqual(data)
+    if (data === undefined) expect(config.data).toBeUndefined()
+    else expect(JSON.parse(config.data)).toEqual(data)
     if (expectedSignal) expect(config.signal).toBe(expectedSignal)
   })
 

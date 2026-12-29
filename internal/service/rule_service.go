@@ -125,16 +125,7 @@ func (s *RuleService) Create(req *dto.CreateRuleReq, username, ip, userAgent str
 		return nil, err
 	}
 
-	// 记录操作日志
-	s.logService.Record(
-		username,
-		model.ActionCreate,
-		model.ResourceTypeRule,
-		rule.ID,
-		fmt.Sprintf("创建规则: %s (类型: %s)", rule.Name, rule.Type),
-		ip,
-		userAgent)
-
+	s.recordRuleAction(rule, model.ActionCreate, "创建规则", username, ip, userAgent)
 	logger.Infof("创建规则成功: %s (%s)", rule.Name, net.JoinHostPort(rule.ListenIP, strconv.Itoa(rule.ListenPort)))
 	return rule, nil
 }
@@ -158,7 +149,7 @@ func (s *RuleService) Update(id uint, req *dto.UpdateRuleReq, username, ip, user
 	previous := rule.WithAppliedEndpoint().EndpointConfig()
 
 	// 获取入口节点 ID（用于端口冲突检查）
-	entryNodeID := ruleEntryNodeID(rule)
+	entryNodeID, _ := ruleEntryNode(rule)
 	if rule.Type == model.RuleTypeForward && req.NodeID != nil {
 		node, err := s.findRuleNode(req.NodeID)
 		if err != nil {
@@ -268,15 +259,7 @@ func (s *RuleService) Update(id uint, req *dto.UpdateRuleReq, username, ip, user
 		return nil, err
 	}
 
-	s.logService.Record(
-		username,
-		model.ActionUpdate,
-		model.ResourceTypeRule,
-		rule.ID,
-		fmt.Sprintf("更新规则: %s", rule.Name),
-		ip,
-		userAgent)
-
+	s.recordRuleAction(rule, model.ActionUpdate, "更新规则", username, ip, userAgent)
 	return rule, nil
 }
 
@@ -352,34 +335,20 @@ func normalizeRuleListenIP(protocol model.RuleProtocol, value string) (string, e
 
 // Delete 删除规则
 func (s *RuleService) Delete(id uint, username, ip, userAgent string) error {
-	rule, err := s.getByID(id)
+	rule, err := s.getUnlinkedRule(id)
 	if err != nil {
 		return err
 	}
-	if rule.LinkedTunnelID != nil {
-		return errors.ErrRuleTunnelLinked
-	}
 
-	if rule.NeedsStop() {
-		if err = s.Stop(id, username, ip, userAgent); err != nil {
-			return err
-		}
-	}
-
-	// 删除规则
-	if err = s.ruleRepo.Delete(id); err != nil {
+	if err := s.stopRule(rule, username, ip, userAgent); err != nil {
 		return err
 	}
 
-	s.logService.Record(
-		username,
-		model.ActionDelete,
-		model.ResourceTypeRule,
-		id,
-		fmt.Sprintf("删除规则: %s", rule.Name),
-		ip,
-		userAgent)
+	if err := s.ruleRepo.Delete(id); err != nil {
+		return err
+	}
 
+	s.recordRuleAction(rule, model.ActionDelete, "删除规则", username, ip, userAgent)
 	logger.Infof("删除规则成功: %s", rule.Name)
 	return nil
 }
@@ -406,6 +375,17 @@ func (s *RuleService) getByID(id uint) (*model.GostRule, error) {
 	}
 	if err := s.loadEntranceBindings(map[uint]*model.GostRule{rule.ID: rule}); err != nil {
 		return nil, err
+	}
+	return rule, nil
+}
+
+func (s *RuleService) getUnlinkedRule(id uint) (*model.GostRule, error) {
+	rule, err := s.getByID(id)
+	if err != nil {
+		return nil, err
+	}
+	if rule.LinkedTunnelID != nil {
+		return nil, errors.ErrRuleTunnelLinked
 	}
 	return rule, nil
 }
@@ -497,11 +477,8 @@ func (s *RuleService) loadExitTraffic(rules map[uint]*model.GostRule) error {
 
 // Start 启动规则
 func (s *RuleService) Start(id uint, username, ip, userAgent string) error {
-	rule, err := s.ruleRepo.FindByID(id)
+	rule, err := s.getUnlinkedRule(id)
 	if err != nil {
-		return err
-	}
-	if err := s.requireUnlinkedEntrance(rule); err != nil {
 		return err
 	}
 
@@ -513,47 +490,25 @@ func (s *RuleService) Start(id uint, username, ip, userAgent string) error {
 		return errors.ErrRuleTargetRequired
 	}
 
-	// 获取入口节点
-	entryNodeID := ruleEntryNodeID(rule)
-	node, err := s.nodeRepo.FindByID(entryNodeID)
-	if err != nil {
+	_, node := ruleEntryNode(rule)
+	if node == nil {
 		return errors.ErrNodeNotFound
 	}
 	if node.Status == model.NodeStatusOffline {
 		return errors.ErrNodeOffline
 	}
 
-	// 根据规则类型处理
 	if rule.Type == model.RuleTypeTunnel {
-		if err = s.startTunnelRule(rule, node); err != nil {
-			return err
-		}
+		err = s.startTunnelRule(rule, node)
 	} else {
-		if err = s.buildAndStartService(utils.GetGostClient(node), node, rule, "", rule.Targets); err != nil {
-			return err
-		}
+		err = s.buildAndStartService(utils.GetGostClient(node), node, rule, "", rule.Targets)
 	}
-
-	s.logService.Record(
-		username,
-		model.ActionStart,
-		model.ResourceTypeRule,
-		id,
-		fmt.Sprintf("启动规则: %s", rule.Name),
-		ip,
-		userAgent)
-
-	logger.Infof("启动规则成功: %s", rule.Name)
-	return nil
-}
-
-func (s *RuleService) requireUnlinkedEntrance(rule *model.GostRule) error {
-	if err := s.loadEntranceBindings(map[uint]*model.GostRule{rule.ID: rule}); err != nil {
+	if err != nil {
 		return err
 	}
-	if rule.LinkedTunnelID != nil {
-		return errors.ErrRuleTunnelLinked
-	}
+
+	s.recordRuleAction(rule, model.ActionStart, "启动规则", username, ip, userAgent)
+	logger.Infof("启动规则成功: %s", rule.Name)
 	return nil
 }
 
@@ -569,17 +524,13 @@ func (s *RuleService) startTunnelRule(rule *model.GostRule, node *model.GostNode
 		return err
 	}
 
-	// 获取隧道信息
-	tunnel, err := s.tunnelRepo.FindByID(*rule.TunnelID)
-	if err != nil {
+	if rule.Tunnel == nil {
 		return errors.ErrTunnelNotFound
 	}
-
-	// 确保隧道已启动
-	if tunnel.Status != model.TunnelStatusRunning {
+	if rule.Tunnel.Status != model.TunnelStatusRunning {
 		return errors.ErrTunnelNotRunning
 	}
-	return s.startSelectedEntrance(rule, node, tunnel, nil)
+	return s.startSelectedEntrance(rule, node, rule.Tunnel, nil)
 }
 
 // startSelectedEntrance provisions the ingress against a tunnel's ready relay chain.
@@ -613,24 +564,21 @@ func (s *RuleService) provisionSelectedEntrance(client *gost.Client, rule *model
 
 // Stop 停止规则
 func (s *RuleService) Stop(id uint, username, ip, userAgent string) error {
-	rule, err := s.ruleRepo.FindByID(id)
+	rule, err := s.getUnlinkedRule(id)
 	if err != nil {
 		return err
 	}
-	if err := s.requireUnlinkedEntrance(rule); err != nil {
-		return err
-	}
+	return s.stopRule(rule, username, ip, userAgent)
+}
 
+func (s *RuleService) stopRule(rule *model.GostRule, username, ip, userAgent string) error {
 	if !rule.NeedsStop() {
 		return nil
 	}
 
-	node, err := s.nodeRepo.FindByID(ruleEntryNodeID(rule))
-	if stderrors.Is(err, gorm.ErrRecordNotFound) {
+	_, node := ruleEntryNode(rule)
+	if node == nil {
 		return errors.ErrNodeNotFound
-	}
-	if err != nil {
-		return err
 	}
 	if node.Status != model.NodeStatusOnline {
 		return errors.ErrNodeOffline
@@ -654,27 +602,28 @@ func (s *RuleService) Stop(id uint, username, ip, userAgent string) error {
 		return err
 	}
 
-	s.logService.Record(
-		username,
-		model.ActionStop,
-		model.ResourceTypeRule,
-		id,
-		fmt.Sprintf("停止规则: %s", rule.Name),
-		ip,
-		userAgent)
-
+	s.recordRuleAction(rule, model.ActionStop, "停止规则", username, ip, userAgent)
 	logger.Infof("停止规则成功: %s", rule.Name)
 	return nil
 }
 
-func ruleEntryNodeID(rule *model.GostRule) uint {
+func (s *RuleService) recordRuleAction(rule *model.GostRule, action, label, username, ip, userAgent string) {
+	details := label + ": " + rule.Name
+	if action == model.ActionCreate {
+		details += fmt.Sprintf(" (类型: %s)", rule.Type)
+	}
+	s.logService.Record(username, action, model.ResourceTypeRule, rule.ID, details, ip, userAgent)
+}
+
+// FindByID 预载了两种入口。节点已删除时仍保留用于检查端口冲突的 ID。
+func ruleEntryNode(rule *model.GostRule) (uint, *model.GostNode) {
 	if rule.Type == model.RuleTypeTunnel && rule.Tunnel != nil {
-		return rule.Tunnel.EntryNodeID
+		return rule.Tunnel.EntryNodeID, rule.Tunnel.EntryNode
 	}
 	if rule.NodeID != nil {
-		return *rule.NodeID
+		return *rule.NodeID, rule.Node
 	}
-	return 0
+	return 0, nil
 }
 
 func (s *RuleService) setupRuleObserver(client *gost.Client, rule *model.GostRule, svc *gost.ServiceConfig) error {

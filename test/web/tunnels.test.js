@@ -977,6 +977,15 @@ describe('Relay tunnel configuration', () => {
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
   })
 
+  it('keeps the last Unicode character intact before the tunnel copy suffix', async () => {
+    const prefix = 'a'.repeat(94) + '🌐'
+    getTunnelList.mockResolvedValueOnce(result([{ ...relay, name: prefix + 'relay' }]))
+    const wrapper = mountInventory(Tunnels)
+    await flushPromises()
+    await command(row(wrapper, prefix + 'relay'), 'copy')
+    expect(field(dialog(wrapper), 'name').get('input').element.value).toBe(prefix + '-copy')
+  })
+
   it('protects running tunnels, reassigns stopped endpoints, and keeps legacy transport editing', async () => {
     const wrapper = mountInventory(Tunnels)
     await flushPromises()
@@ -1272,6 +1281,10 @@ describe('Relay tunnel configuration', () => {
 
     ElMessageBox.confirm.mockRejectedValueOnce('cancel').mockRejectedValueOnce('close')
     await command(row(wrapper, 'Media relay'), 'delete')
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith('确定要删除隧道「Media relay」吗？这会停止该隧道的全部连接。', '删除隧道',
+      expect.objectContaining({
+        confirmButtonText: '删除隧道', confirmButtonClass: 'el-button--danger', cancelButtonText: '取消', type: 'warning'
+      }))
     await command(row(wrapper, 'Media relay'), 'delete')
     expect(deleteTunnel).not.toHaveBeenCalled()
     deleteTunnel.mockRejectedValueOnce(failure)

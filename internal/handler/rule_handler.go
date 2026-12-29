@@ -28,45 +28,16 @@ func NewRuleHandler(ruleService *service.RuleService) *RuleHandler {
 
 // Create 创建规则
 func (h *RuleHandler) Create(c *gin.Context) {
-	var req dto.CreateRuleReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if rule, ok := saveResource(c, h.ruleService.Create); ok {
+		response.Success(c, rule)
 	}
-
-	ctx := GetRequestContext(c)
-
-	rule, err := h.ruleService.Create(&req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, rule)
 }
 
 // Update 更新规则
 func (h *RuleHandler) Update(c *gin.Context) {
-	id, ok := resourceID(c, "规则", 0)
-	if !ok {
-		return
+	if rule, ok := updateResource(c, "规则", h.ruleService.Update); ok {
+		response.Success(c, rule)
 	}
-
-	var req dto.UpdateRuleReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	rule, err := h.ruleService.Update(id, &req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, rule)
 }
 
 // Delete 删除规则
@@ -76,18 +47,9 @@ func (h *RuleHandler) Delete(c *gin.Context) {
 
 // GetByID 获取规则详情
 func (h *RuleHandler) GetByID(c *gin.Context) {
-	id, ok := resourceID(c, "规则", 0)
-	if !ok {
-		return
+	if rule, ok := loadResource(c, "规则", h.ruleService.GetByID); ok {
+		response.Success(c, rule)
 	}
-
-	rule, err := h.ruleService.GetByID(id)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, rule)
 }
 
 // List 获取规则列表

@@ -927,7 +927,7 @@ describe('forwarding rule editor and actions', () => {
     expect(updateRule).toHaveBeenLastCalledWith(relayRule.id, expect.objectContaining({ name: 'DNS draft' }))
   })
 
-  it('keeps edits on a failed save, leaves existing targets unchanged, and copies only endpoint settings', async () => {
+  it('keeps edits on a failed save and leaves existing targets unchanged', async () => {
     getRuleList.mockResolvedValueOnce(result([{ ...direct, status: 'stopped' }, relayRule]))
     const wrapper = mountInventory(Rules)
     await flushPromises()
@@ -947,15 +947,25 @@ describe('forwarding rule editor and actions', () => {
       listen_ip: '192.0.2.10', listen_port: 443, remark: 'Office'
     })
     expect(ElMessage.success).toHaveBeenCalledWith('端点已保存')
+  })
 
-    await command(row(wrapper, 'DNS'), 'copy')
-    expect(field(editDialog(wrapper), 'name').get('input').element.value).toBe('DNS-copy')
-    expect(field(editDialog(wrapper), 'listen_port').get('input').element.value).toBe('')
-    await field(editDialog(wrapper), 'listen_port').get('input').setValue('5354')
-    await button(editDialog(wrapper), '创建端点').trigger('click')
+  it.each([
+    ['DNS', 'DNS-copy'],
+    ['端'.repeat(100), '端'.repeat(95) + '-copy']
+  ])('copies only endpoint settings and reserves room for the suffix in %s', async (name, expected) => {
+    getRuleList.mockResolvedValueOnce(result([{ ...relayRule, name }]))
+    const wrapper = mountInventory(Rules)
     await flushPromises()
-    expect(createRule).toHaveBeenCalledWith({
-      node_id: 4, name: 'DNS-copy', protocol: 'udp',
+    await command(row(wrapper, name), 'copy')
+    const editor = editDialog(wrapper)
+    expect(field(editor, 'name').get('input').element.value).toBe(expected)
+    const port = field(editor, 'listen_port').get('input')
+    expect(port.element.value).toBe('')
+    await port.setValue('5354')
+    await button(editor, '创建端点').trigger('click')
+    await flushPromises()
+    expect(createRule).toHaveBeenCalledExactlyOnceWith({
+      node_id: 4, name: expected, protocol: 'udp',
       listen_ip: '2001:db8::8', listen_port: 5354, remark: '',
       role: 'entry', targets: [], use_clash_ruleset: false, strategy: 'round'
     })
@@ -999,6 +1009,8 @@ describe('forwarding rule editor and actions', () => {
 
     ElMessageBox.confirm.mockRejectedValueOnce('cancel')
     await command(row(wrapper, 'DNS'), 'delete')
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith('确定删除端点「DNS」？', '删除端点',
+      expect.objectContaining({ confirmButtonText: '删除端点' }))
     expect(deleteRule).not.toHaveBeenCalled()
     await command(row(wrapper, 'DNS'), 'delete')
     expect(deleteRule).toHaveBeenCalledWith(2)

@@ -737,11 +737,11 @@ describe('node registration and quota settings', () => {
     const name = form.get('[placeholder="例如 华东入口"]')
     expect(form.text()).toContain('流量上限（GB，可选）')
     await name.setValue(newNode.name)
-    for (const invalid of ['1e2', '.00000000001', '999999999999']) {
+    for (const invalid of ['1e2', '.0000000005', '1.0000000001', '9007199.254740992', '999999999999']) {
       await form.get(quotaInput).setValue(invalid)
       await click(dialog(view, '添加节点'), '添加节点')
       expect(api.createNode).not.toHaveBeenCalled()
-      await vi.waitFor(() => expect(form.text()).toContain('请输入 0 或至少 1 字节'))
+      await vi.waitFor(() => expect(form.text()).toContain('精确到整字节'))
       expect(document.activeElement).toBe(form.get(quotaInput).element)
     }
     await form.get(quotaInput).setValue(' .5 ')
@@ -759,6 +759,20 @@ describe('node registration and quota settings', () => {
       "--host 'panel.example.com' --token 'secret'"
     )
     expect(messages.success).toHaveBeenCalledWith('节点已添加')
+  })
+
+  it('displays and submits exact byte limits near the largest supported quota', async () => {
+    api.getNodeList.mockResolvedValueOnce(list([{ ...primary, traffic_limit_bytes: 9_007_199_254_740_990 }]))
+    api.updateNode.mockResolvedValue(response(primary))
+    const view = open()
+    await flushPromises()
+    await click(view, '配置')
+    const input = editForm(view, settingsTitle).get(quotaInput)
+    expect(input.element.value).toBe('9007199.25474099')
+    await input.setValue('9007199.254740988')
+    await click(dialog(view, settingsTitle), '保存更改')
+    expect(api.updateNode).toHaveBeenCalledExactlyOnceWith(primary.id,
+      expect.objectContaining({ traffic_limit_bytes: 9_007_199_254_740_988 }))
   })
 
   it('omits unchanged quota values during updates and sends explicit changes', async () => {
@@ -1075,6 +1089,8 @@ describe('node actions', () => {
     await settings.get('#tab-danger').trigger('click')
     messages.confirm.mockRejectedValueOnce('cancel')
     await click(settings, '删除节点')
+    expect(messages.confirm).toHaveBeenCalledWith(`确定要删除节点「${primary.name}」吗？`, '删除节点',
+      expect.objectContaining({ confirmButtonText: '删除节点' }))
     expect(api.deleteNode).not.toHaveBeenCalled()
     await click(settings, '删除节点')
     expect(logger).toHaveBeenCalledWith('删除节点失败:', failure)

@@ -286,7 +286,7 @@ import PanelDialog from '@/components/PanelDialog.vue'
 import { getNode, getNodeList, createNode, updateNode, issueNodeRegistrationToken, deleteNode, getNodeConfig } from '@/api/node'
 import { getPublicSystemConfig } from '@/api/system'
 import { formatNodeTrafficUsage, formatTime, nodeHealthStatus, nodeListenAddresses, nodeStates } from '@/utils/node-display'
-import { confirmPanelAction } from '@/utils/panel-dialog'
+import { confirmPanelDelete } from '@/utils/panel-dialog'
 
 const NodeUpgradeDialog = defineAsyncComponent(() => import('@/components/NodeUpgradeDialog.vue'))
 const NodeUpgradePanel = defineAsyncComponent(() => import('@/components/NodeUpgradePanel.vue'))
@@ -298,7 +298,6 @@ const configTabs = [
   { name: 'chains', label: '转发链' },
   { name: 'observers', label: '观察器' }
 ]
-const GB = 1000 ** 3
 
 defineProps({ headingTarget: { type: Object, default: null } })
 
@@ -352,22 +351,25 @@ const deleting = ref(false)
 const formRef = ref(null)
 const daemonUpgradePanel = ref(null)
 const form = reactive({ name: '', tags: [], remark: '', addressMappings: [], trafficLimitGB: '', trafficResetPeriod: 'none' })
-const originalTrafficLimitBytes = ref(0)
-let originalTrafficResetPeriod = 'none'
-let originalAddressMappings = []
-const originalTrafficLimitGB = computed(() => {
-  const bytes = originalTrafficLimitBytes.value
-  return bytes > 0 ? (bytes / GB).toFixed(9).replace(/\.?0+$/, '') : ''
-})
+
+// Move the decimal point as text so a GB conversion never rounds a byte.
+function formatTrafficLimit(bytes) {
+  if (!bytes) return ''
+  const digits = String(bytes).padStart(10, '0')
+  return (digits.slice(0, -9) + '.' + digits.slice(-9)).replace(/\.?0+$/, '')
+}
+
 const trafficLimitBytes = computed(() => {
   const value = form.trafficLimitGB
-  if (value === originalTrafficLimitGB.value) return originalTrafficLimitBytes.value
   if (!value) return 0
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(value)) return null
-  const bytes = Number(value) * GB
-  const rounded = Math.round(bytes)
-  return Number.isSafeInteger(rounded) && (bytes === 0 || rounded > 0) ? rounded : null
+  const [whole, fraction = ''] = value.split('.')
+  const decimals = fraction.replace(/0+$/, '')
+  if (decimals.length > 9) return null
+  const bytes = Number(whole + decimals.padEnd(9, '0'))
+  return Number.isSafeInteger(bytes) ? bytes : null
 })
+
 const rules = {
   name: [{ required: true, message: '请输入节点名称', trigger: 'blur' }],
   tags: [{
@@ -376,8 +378,8 @@ const rules = {
     trigger: 'change'
   }],
   trafficLimitGB: [{
-    validator: () => trafficLimitBytes.value !== null && (isEdit.value || Number.isSafeInteger(trafficLimitBytes.value)),
-    message: '请输入 0 或至少 1 字节且不超过 9007199.254740991 GB 的数值。',
+    validator: () => trafficLimitBytes.value !== null,
+    message: '请输入 0 至 9007199.254740991 GB，精确到整字节（最多 9 位小数）。',
     trigger: 'blur'
   }]
 }
@@ -567,17 +569,14 @@ const openDialog = (row = null) => {
   nodeConfig.value = null
   configLoading.value = false
   configError.value = false
-  originalTrafficLimitBytes.value = row?.traffic_limit_bytes ?? 0
-  originalTrafficResetPeriod = row?.traffic_reset_period || 'none'
-  originalAddressMappings = row?.address_mappings || []
   submitError.value = ''
   Object.assign(form, {
     name: row?.name ?? '',
     tags: [...(row?.tags || [])],
     remark: row?.remark || '',
-    addressMappings: originalAddressMappings.map(mapping => ({ ...mapping, key: Symbol() })),
-    trafficLimitGB: originalTrafficLimitGB.value,
-    trafficResetPeriod: originalTrafficResetPeriod
+    addressMappings: (row?.address_mappings || []).map(mapping => ({ ...mapping, key: Symbol() })),
+    trafficLimitGB: formatTrafficLimit(row?.traffic_limit_bytes),
+    trafficResetPeriod: row?.traffic_reset_period || 'none'
   })
   formRef.value?.clearValidate()
   dialogVisible.value = true
@@ -591,24 +590,10 @@ const handleSubmit = async () => {
     const valid = await formRef.value.validate().catch(() => false)
     if (!valid) return
 
-    const node = { name: form.name, remark: form.remark }
-    const originalTags = editingNode.value?.tags || []
-    if (form.tags.length !== originalTags.length || form.tags.some((tag, index) => tag !== originalTags[index])) {
-      node.tags = form.tags
-    }
-    const addressMappings = form.addressMappings.map(({ listen_ip, connect_ip }) => ({ listen_ip, connect_ip }))
-    if (addressMappings.length !== originalAddressMappings.length || addressMappings.some((mapping, index) =>
-      mapping.listen_ip !== originalAddressMappings[index].listen_ip || mapping.connect_ip !== originalAddressMappings[index].connect_ip)) {
-      node.address_mappings = addressMappings
-    }
-    if (!isEdit.value || trafficLimitBytes.value !== originalTrafficLimitBytes.value) {
-      node.traffic_limit_bytes = trafficLimitBytes.value
-    }
-    if (!isEdit.value || form.trafficResetPeriod !== originalTrafficResetPeriod) {
-      node.traffic_reset_period = form.trafficResetPeriod
-    }
-    if (isEdit.value) {
-      await updateNode(editingNode.value.id, node)
+    const original = editingNode.value
+    const node = nodePayload(original)
+    if (original) {
+      await updateNode(original.id, node)
       ElMessage.success('节点已更新')
     } else {
       const res = await createNode(node)
@@ -625,6 +610,27 @@ const handleSubmit = async () => {
   }
 }
 
+function nodePayload(original) {
+  const node = { name: form.name, remark: form.remark }
+  const originalTags = original?.tags || []
+  if (form.tags.length !== originalTags.length || form.tags.some((tag, index) => tag !== originalTags[index])) {
+    node.tags = form.tags
+  }
+  const originalAddressMappings = original?.address_mappings || []
+  const addressMappings = form.addressMappings.map(({ listen_ip, connect_ip }) => ({ listen_ip, connect_ip }))
+  if (addressMappings.length !== originalAddressMappings.length || addressMappings.some((mapping, index) =>
+    mapping.listen_ip !== originalAddressMappings[index].listen_ip || mapping.connect_ip !== originalAddressMappings[index].connect_ip)) {
+    node.address_mappings = addressMappings
+  }
+  if (!original || trafficLimitBytes.value !== (original.traffic_limit_bytes ?? 0)) {
+    node.traffic_limit_bytes = trafficLimitBytes.value
+  }
+  if (!original || form.trafficResetPeriod !== (original.traffic_reset_period || 'none')) {
+    node.traffic_reset_period = form.trafficResetPeriod
+  }
+  return node
+}
+
 const openCreatedNodeInstall = () => {
   if (!createdInstallNode) return
   const row = createdInstallNode
@@ -636,12 +642,7 @@ const handleDelete = async (row) => {
   if (deleting.value) return
   deleting.value = true
   try {
-    await confirmPanelAction('确定要删除节点「' + row.name + '」吗？', '删除节点', {
-      confirmButtonText: '删除节点',
-      confirmButtonClass: 'el-button--danger',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
+    await confirmPanelDelete('确定要删除节点「' + row.name + '」吗？', '删除节点')
     await deleteNode(row.id)
     ElMessage.success('节点已删除')
     dialogVisible.value = false

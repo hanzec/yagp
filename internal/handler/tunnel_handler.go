@@ -22,45 +22,16 @@ func NewTunnelHandler(tunnelService *service.TunnelService) *TunnelHandler {
 
 // Create 创建隧道
 func (h *TunnelHandler) Create(c *gin.Context) {
-	var req dto.CreateTunnelReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if tunnel, ok := saveResource(c, h.tunnelService.CreateGroup); ok {
+		response.Success(c, tunnel)
 	}
-
-	ctx := GetRequestContext(c)
-
-	tunnel, err := h.tunnelService.CreateGroup(&req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, tunnel)
 }
 
 // Update 更新隧道
 func (h *TunnelHandler) Update(c *gin.Context) {
-	id, ok := resourceID(c, "隧道", 0)
-	if !ok {
-		return
+	if tunnel, ok := updateResource(c, "隧道", h.tunnelService.UpdateGroup); ok {
+		response.Success(c, tunnel)
 	}
-
-	var req dto.UpdateTunnelReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	tunnel, err := h.tunnelService.UpdateGroup(id, &req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, tunnel)
 }
 
 // UpdateAllowlist 保存隧道出口 Relay 的来源 IP 白名单。
@@ -92,18 +63,9 @@ func (h *TunnelHandler) Delete(c *gin.Context) {
 
 // GetByID 获取隧道详情
 func (h *TunnelHandler) GetByID(c *gin.Context) {
-	id, ok := resourceID(c, "隧道", 0)
-	if !ok {
-		return
+	if tunnel, ok := loadResource(c, "隧道", h.tunnelService.GetGroup); ok {
+		response.Success(c, tunnel)
 	}
-
-	tunnel, err := h.tunnelService.GetGroup(id)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, tunnel)
 }
 
 func (h *TunnelHandler) Metrics(c *gin.Context) {

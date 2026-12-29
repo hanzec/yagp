@@ -34,21 +34,9 @@ func NewNodeHandler(nodeService *service.NodeService, upgradeService *service.No
 
 // Create 创建节点
 func (h *NodeHandler) Create(c *gin.Context) {
-	var req dto.CreateNodeReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
+	if node, ok := saveResource(c, h.nodeService.Create); ok {
+		response.Success(c, node)
 	}
-
-	ctx := GetRequestContext(c)
-
-	node, err := h.nodeService.Create(&req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, node)
 }
 
 func (h *NodeHandler) IssueRegistrationToken(c *gin.Context) {
@@ -80,27 +68,10 @@ func (h *NodeHandler) RevokeCredentials(c *gin.Context) {
 
 // Update 更新节点
 func (h *NodeHandler) Update(c *gin.Context) {
-	id, ok := resourceID(c, "节点", 0)
-	if !ok {
-		return
+	if node, ok := updateResource(c, "节点", h.nodeService.Update); ok {
+		h.setNodeRegions(c.Request.Context(), node)
+		response.Success(c, node)
 	}
-
-	var req dto.UpdateNodeReq
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-
-	ctx := GetRequestContext(c)
-
-	node, err := h.nodeService.Update(id, &req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	h.setNodeRegions(c.Request.Context(), node)
-	response.Success(c, node)
 }
 
 // Delete 删除节点
@@ -110,17 +81,10 @@ func (h *NodeHandler) Delete(c *gin.Context) {
 
 // GetByID 获取节点详情
 func (h *NodeHandler) GetByID(c *gin.Context) {
-	id, ok := resourceID(c, "节点", 0)
+	node, ok := loadResource(c, "节点", h.nodeService.GetByID)
 	if !ok {
 		return
 	}
-
-	node, err := h.nodeService.GetByID(id)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
 	ctx := c.Request.Context()
 	usage, err := h.nodeService.CurrentTrafficUsage(ctx, []model.GostNode{*node}, time.Now())
 	if err != nil {
@@ -173,18 +137,9 @@ func (h *NodeHandler) RoutingOptions(c *gin.Context) {
 
 // GetConfig 获取节点配置
 func (h *NodeHandler) GetConfig(c *gin.Context) {
-	id, ok := resourceID(c, "节点", 0)
-	if !ok {
-		return
+	if config, ok := loadResource(c, "节点", h.nodeService.GetConfig); ok {
+		response.Success(c, config)
 	}
-
-	config, err := h.nodeService.GetConfig(id)
-	if err != nil {
-		response.HandleError(c, err)
-		return
-	}
-
-	response.Success(c, config)
 }
 
 func (h *NodeHandler) setNodeRegions(ctx context.Context, nodes ...*model.GostNode) {

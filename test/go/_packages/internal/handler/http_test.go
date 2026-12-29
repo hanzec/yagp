@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"yagp/internal/config"
+	bizerrors "yagp/internal/errors"
 	"yagp/internal/model"
 	"yagp/internal/repository"
 	"yagp/internal/service"
@@ -305,7 +306,11 @@ func TestForwardingHTTPInventoryAndOfflineNodes(t *testing.T) {
 	f.request(t, "GET", rulePath, "", 404)
 	f.request(t, "PUT", rulePath, updateRule, 404)
 	f.request(t, "DELETE", rulePath, "", 404)
-	f.request(t, "POST", rulePath+"/stop", "", 500)
+	for _, action := range []string{"/start", "/stop"} {
+		if reply := f.request(t, "POST", rulePath+action, "", http.StatusNotFound); reply.Code != bizerrors.ErrRuleNotFound.Code {
+			t.Fatalf("missing rule %s: %+v", action, reply)
+		}
+	}
 	f.request(t, "GET", tunnelPath, "", 404)
 	f.request(t, "PUT", tunnelPath, updateTunnel, 404)
 	f.request(t, "DELETE", tunnelPath, "", 404)

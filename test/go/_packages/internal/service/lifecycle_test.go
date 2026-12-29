@@ -105,7 +105,13 @@ func TestForwardRuleLifecycle(t *testing.T) {
 		t.Fatalf("filtered rules = %+v, count %d", list, total)
 	}
 
-	requireServiceError(t, rules.Delete(rule.ID, testAdmin, testIP, testAgent), nil)
+	const remover = "test-admin-cleanup"
+	queries := &queryCounter{Interface: db.Logger}
+	counted := NewRuleService(db.Session(&gorm.Session{Logger: queries}))
+	requireServiceError(t, counted.Delete(rule.ID, remover, testIP, testAgent), nil)
+	if queries.count > 7 {
+		t.Fatalf("deleting a running rule used %d statements, want at most 3 reads, 2 changes and 2 audits", queries.count)
+	}
 	if service := remote.service(running.ServiceID); service.Name != "" {
 		t.Fatalf("deleting a running rule left its service: %+v", service)
 	}
@@ -114,13 +120,31 @@ func TestForwardRuleLifecycle(t *testing.T) {
 	_, err = rules.Update(rule.ID, update, testAdmin, testIP, testAgent)
 	requireServiceError(t, err, bizerrors.ErrRuleNotFound)
 	requireServiceError(t, rules.Delete(rule.ID, testAdmin, testIP, testAgent), bizerrors.ErrRuleNotFound)
-	requireServiceError(t, rules.Start(rule.ID, testAdmin, testIP, testAgent), gorm.ErrRecordNotFound)
-	requireServiceError(t, rules.Stop(rule.ID, testAdmin, testIP, testAgent), gorm.ErrRecordNotFound)
+	requireServiceError(t, rules.Start(rule.ID, testAdmin, testIP, testAgent), bizerrors.ErrRuleNotFound)
+	requireServiceError(t, rules.Stop(rule.ID, testAdmin, testIP, testAgent), bizerrors.ErrRuleNotFound)
 
 	logs, count, err := NewLogService(db).List(&dto.LogListReq{Action: model.ActionDelete, ResourceType: model.ResourceTypeRule, Username: "test-ad"})
 	requireServiceError(t, err, nil)
 	if count != 1 || len(logs) != 1 || logs[0].ResourceID != rule.ID || logs[0].IPAddress != testIP || logs[0].UserAgent != testAgent {
 		t.Fatalf("deletion audit log = %+v", logs)
+	}
+	var history []model.OperationLog
+	requireServiceError(t, db.Where("resource_type = ? AND resource_id = ?", model.ResourceTypeRule, rule.ID).Order("id").Find(&history).Error, nil)
+	want := []struct{ action, details, user string }{
+		{model.ActionCreate, "创建规则: primary forwarding (类型: forward)", testAdmin},
+		{model.ActionUpdate, "更新规则: primary forwarding updated", testAdmin},
+		{model.ActionStart, "启动规则: primary forwarding updated", testAdmin},
+		{model.ActionStop, "停止规则: primary forwarding updated", remover},
+		{model.ActionDelete, "删除规则: primary forwarding updated", remover},
+	}
+	if len(history) != len(want) {
+		t.Fatalf("rule audit history = %+v", history)
+	}
+	for i, event := range history {
+		if event.Action != want[i].action || event.Details != want[i].details ||
+			event.Username != want[i].user || event.IPAddress != testIP || event.UserAgent != testAgent {
+			t.Fatalf("audit entry %d = %+v, want %+v", i, event, want[i])
+		}
 	}
 }
 

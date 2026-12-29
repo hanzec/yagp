@@ -8,3 +8,12 @@ export function confirmPanelAction(message, title, options = {}) {
     customClass: options.customClass ? `panel-confirm ${options.customClass}` : 'panel-confirm'
   })
 }
+
+export function confirmPanelDelete(message, title) {
+  return confirmPanelAction(message, title, {
+    confirmButtonText: title,
+    confirmButtonClass: 'el-button--danger',
+    cancelButtonText: '取消',
+    type: 'warning'
+  })
+}

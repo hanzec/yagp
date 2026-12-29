@@ -36,6 +36,44 @@ func resourceID(c *gin.Context, resource string, minID uint64) (uint, bool) {
 	return uint(id), true
 }
 
+func loadResource[T any](c *gin.Context, resource string, load func(uint) (*T, error)) (*T, bool) {
+	id, ok := resourceID(c, resource, 0)
+	if !ok {
+		return nil, false
+	}
+	result, err := load(id)
+	if err != nil {
+		response.HandleError(c, err)
+		return nil, false
+	}
+	return result, true
+}
+
+func saveResource[Req, T any](c *gin.Context, save func(*Req, string, string, string) (*T, error)) (*T, bool) {
+	var req Req
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, err.Error())
+		return nil, false
+	}
+	ctx := GetRequestContext(c)
+	result, err := save(&req, ctx.Username, ctx.ClientIP, ctx.UserAgent)
+	if err != nil {
+		response.HandleError(c, err)
+		return nil, false
+	}
+	return result, true
+}
+
+func updateResource[Req, T any](c *gin.Context, resource string, update func(uint, *Req, string, string, string) (*T, error)) (*T, bool) {
+	id, ok := resourceID(c, resource, 0)
+	if !ok {
+		return nil, false
+	}
+	return saveResource(c, func(req *Req, user, ip, agent string) (*T, error) {
+		return update(id, req, user, ip, agent)
+	})
+}
+
 func runResourceAction(c *gin.Context, resource, message string, action func(uint, string, string, string) error) {
 	id, ok := resourceID(c, resource, 0)
 	if !ok {

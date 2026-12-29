@@ -1,5 +1,11 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 
+export function copiedName(name) {
+  const suffix = '-copy'
+  // The API counts Unicode code points, so keep surrogate pairs intact at the limit.
+  return [...name].slice(0, 100 - suffix.length).join('') + suffix
+}
+
 export function useInventoryList(loadPage) {
   const items = ref([])
   const total = ref(null)

@@ -320,7 +320,7 @@
 import StatusBadge from '@/components/StatusBadge.vue'
 import { forwardingStates } from '@/utils/status'
 import { computed, nextTick, ref, reactive, watch, onMounted } from 'vue'
-import { loadAllPages, useInventoryFilters, useInventoryPolling } from '@/utils/inventory-list'
+import { copiedName, loadAllPages, useInventoryFilters, useInventoryPolling } from '@/utils/inventory-list'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { appliedRuleConfig, hasTunnelBindings, needsStop, tunnelExitConfig } from '@/utils/rule-state'
@@ -331,7 +331,7 @@ import TunnelTestDialog from '@/components/TunnelTestDialog.vue'
 import FixedTargetFields from '@/components/FixedTargetFields.vue'
 import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
-import { confirmPanelAction } from '@/utils/panel-dialog'
+import { confirmPanelDelete } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, isLegacyClashSelection, targetRoutingFields, targetRoutingPayload, targetStrategies } from '@/utils/target-policy'
 import { ArrowDown, Connection, Plus, Right, Search } from '@element-plus/icons-vue'
@@ -612,12 +612,7 @@ const handleSubmit = async () => {
 
 const handleDelete = async (row) => {
   try {
-    await confirmPanelAction('确定要删除隧道「' + row.name + '」吗？这会停止该隧道的全部连接。', '删除隧道', {
-      confirmButtonText: '删除隧道',
-      confirmButtonClass: 'el-button--danger',
-      cancelButtonText: '取消',
-      type: 'warning'
-    })
+    await confirmPanelDelete('确定要删除隧道「' + row.name + '」吗？这会停止该隧道的全部连接。', '删除隧道')
     await deleteTunnel(row.id)
     ElMessage.success('隧道已删除')
     fetchData()
@@ -679,7 +674,7 @@ const handleTunnelAction = (action, row) => {
   if (action === 'delete') handleDelete(row)
   if (action === 'copy') {
     openDialog()
-    form.name = row.name.slice(0, 95) + '-copy'
+    form.name = copiedName(row.name)
     form.remark = row.remark || ''
     if (row.exit_rule?.role !== 'exit') {
       form.protocol = row.protocol || 'tcp'

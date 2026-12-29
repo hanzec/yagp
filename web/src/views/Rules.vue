@@ -264,7 +264,7 @@ import { forwardingStates } from '@/utils/status'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { hasTunnelBindings, needsStop } from '@/utils/rule-state'
-import { useInventoryPolling, usePagedInventory } from '@/utils/inventory-list'
+import { copiedName, useInventoryPolling, usePagedInventory } from '@/utils/inventory-list'
 import InventoryToolbar from '@/components/InventoryToolbar.vue'
 import PanelDialog from '@/components/PanelDialog.vue'
 import FixedTargetFields from '@/components/FixedTargetFields.vue'
@@ -272,7 +272,7 @@ import GostTransportOptions from '@/components/GostTransportOptions.vue'
 import TargetRoutingFields from '@/components/TargetRoutingFields.vue'
 import { formatEndpoint, mappedConnectEndpoint } from '@/utils/node-address-mapping'
 import { formatBytes } from '@/utils/node-display'
-import { confirmPanelAction } from '@/utils/panel-dialog'
+import { confirmPanelDelete } from '@/utils/panel-dialog'
 import { protocolOptionsPayload, tunnelProtocols } from '@/utils/gost-protocols'
 import { fixedTargetPayload, targetRoutingFields, targetRoutingPayload } from '@/utils/target-policy'
 import { ArrowDown, CircleCheck, Plus, Search, Switch } from '@element-plus/icons-vue'
@@ -385,7 +385,7 @@ const openDialog = (row = null, copy = false) => {
   editor.value = { saved: copy ? null : row, node: row?.node, submitting: false }
   Object.assign(form, {
     node_id: row?.node_id || row?.tunnel?.entry_node_id || '',
-    name: row ? row.name + (copy ? '-copy' : '') : '',
+    name: copy ? copiedName(row.name) : row?.name || '',
     role: row?.role || (isEdit.value ? '' : 'entry'),
     protocol: row?.protocol || 'tcp',
     protocol_options: row?.role === 'exit' ? { ...row.protocol_options } : {},
@@ -493,12 +493,7 @@ const handleRowCommand = async (row, command) => {
   }
   if (command === 'listener-check') return checkListener(row)
   try {
-    await confirmPanelAction('确定删除端点「' + row.name + '」？', '删除端点', {
-      confirmButtonText: '删除端点',
-      cancelButtonText: '取消',
-      confirmButtonClass: 'el-button--danger',
-      type: 'warning'
-    })
+    await confirmPanelDelete('确定删除端点「' + row.name + '」？', '删除端点')
   } catch {
     return
   }

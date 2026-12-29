@@ -1,119 +1,35 @@
 import request from '@/utils/request'
 
-/**
- * 获取节点列表
- */
-export function getNodeList(params) {
-    return request({
-        url: '/nodes',
-        method: 'get',
-        params
-    })
-}
+const silent = { silentError: true }
+const operationOptions = { ...silent, timeout: 25000 }
+
+export const getNodeList = params => request.get('/nodes', { params })
+export const getNode = id => request.get(`/nodes/${id}`, silent)
+export const createNode = data => request.post('/nodes', data)
+export const updateNode = (id, data) => request.put(`/nodes/${id}`, data)
+export const issueNodeRegistrationToken = id =>
+  request.post(`/nodes/${id}/registration-token`, undefined, silent)
+export const deleteNode = id => request.delete(`/nodes/${id}`)
+export const getNodeConfig = id => request.get(`/nodes/${id}/config`)
+
+export const calibrateNodeTraffic = (id, calibration) =>
+  request.put(`/nodes/${id}/traffic`, calibration, operationOptions)
+export const getGostService = id => request.get(`/nodes/${id}/gost/service`, silent)
+export const restartGostService = id => request.post(`/nodes/${id}/gost/restart`, null, operationOptions)
+export const getGostLogs = id => request.get(`/nodes/${id}/gost/logs`, silent)
+export const getNodeNftConfig = id => request.get(`/nodes/${id}/nft`, silent)
+export const getNodeFirewallStatus = id => request.get(`/nodes/${id}/firewall`, silent)
+export const getNodeUpgradeStatus = id => request.get(`/nodes/${id}/upgrade`, silent)
+export const upgradeNodeComponent = (id, component) =>
+  request.post(`/nodes/${id}/upgrade/${component}`, null, operationOptions)
 
 export async function getRoutingNodes() {
-    const nodes = []
-    let before
-    do {
-        const { data } = await request({ url: '/nodes/options', method: 'get', params: { before } })
-        nodes.push(...data.list)
-        before = data.next
-    } while (before)
-    return nodes
-}
-
-/**
- * 获取节点详情
- */
-export function getNode(id) {
-    return request({
-        url: `/nodes/${id}`,
-        method: 'get',
-        silentError: true
-    })
-}
-
-/**
- * 创建节点
- */
-export function createNode(data) {
-    return request({
-        url: '/nodes',
-        method: 'post',
-        data
-    })
-}
-
-/**
- * 更新节点
- */
-export function updateNode(id, data) {
-    return request({
-        url: `/nodes/${id}`,
-        method: 'put',
-        data
-    })
-}
-
-/**
- * 签发一次性节点注册令牌
- */
-export function issueNodeRegistrationToken(id) {
-    return request({
-        url: `/nodes/${id}/registration-token`,
-        method: 'post',
-        silentError: true
-    })
-}
-
-/**
- * 删除节点
- */
-export function deleteNode(id) {
-    return request({
-        url: `/nodes/${id}`,
-        method: 'delete'
-    })
-}
-
-/**
- * 获取节点配置
- */
-export function getNodeConfig(id) {
-    return request({
-        url: `/nodes/${id}/config`,
-        method: 'get'
-    })
-}
-
-export function calibrateNodeTraffic(id, calibration) {
-    return request.put(`/nodes/${id}/traffic`, calibration, { timeout: 25000, silentError: true })
-}
-
-export function getGostService(id) {
-    return request.get(`/nodes/${id}/gost/service`, { silentError: true })
-}
-
-export function restartGostService(id) {
-    return request.post(`/nodes/${id}/gost/restart`, null, { timeout: 25000, silentError: true })
-}
-
-export function getGostLogs(id) {
-    return request.get(`/nodes/${id}/gost/logs`, { silentError: true })
-}
-
-export function getNodeNftConfig(id) {
-    return request.get(`/nodes/${id}/nft`, { silentError: true })
-}
-
-export function getNodeFirewallStatus(id) {
-    return request.get(`/nodes/${id}/firewall`, { silentError: true })
-}
-
-export function getNodeUpgradeStatus(id) {
-    return request.get(`/nodes/${id}/upgrade`, { silentError: true })
-}
-
-export function upgradeNodeComponent(id, component) {
-    return request.post(`/nodes/${id}/upgrade/${component}`, null, { timeout: 25000, silentError: true })
+  const nodes = []
+  let before
+  do {
+    const { data } = await request.get('/nodes/options', { params: { before } })
+    nodes.push(...data.list)
+    before = data.next
+  } while (before)
+  return nodes
 }
