@@ -22,7 +22,7 @@ func TestGostSubscriptionHTTPCRUDAndReferences(t *testing.T) {
 	f := newHandlerHTTPFixture(t)
 	f.registerSettings()
 	const collection = "/system/gost-rulesets"
-	if list := handlerData[[]gostRulesetSummary](t, f.request(t, "GET", collection, "", 200)); list == nil || len(list) != 0 {
+	if list := handlerData[[]model.GostRulesetSummary](t, f.request(t, "GET", collection, "", 200)); list == nil || len(list) != 0 {
 		t.Fatalf("empty inventory = %v", list)
 	}
 	for _, body := range []string{"", "null", `{}`, `{"name":"Missing URL"}`, `{"url":"https://example.test/rules"}`,
@@ -30,7 +30,7 @@ func TestGostSubscriptionHTTPCRUDAndReferences(t *testing.T) {
 		f.request(t, "POST", collection, body, 400)
 	}
 	body, _ := json.Marshal(map[string]string{"name": "Named subscription", "url": upstream.URL})
-	created := handlerData[gostRulesetSummary](t, f.request(t, "POST", collection, string(body), 200))
+	created := handlerData[model.GostRulesetSummary](t, f.request(t, "POST", collection, string(body), 200))
 	if created.ID != 2 || created.Name != "Named subscription" || created.MatcherCount != 2 || created.UpdatedAt == nil {
 		t.Fatalf("created subscription summary = %+v", created)
 	}
@@ -39,13 +39,16 @@ func TestGostSubscriptionHTTPCRUDAndReferences(t *testing.T) {
 		list[0]["matchers"] != nil || list[0]["node_ids"] != nil {
 		t.Fatalf("subscription inventory leaked internals or lost summary fields: %v", list)
 	}
-	f.request(t, "PUT", collection+"/0", string(body), 400)
-	f.request(t, "PUT", collection+"/invalid", string(body), 400)
+	for _, invalid := range []string{"/0", "/invalid", "/4294967296"} {
+		f.request(t, "PUT", collection+invalid, string(body), 400)
+		f.request(t, "DELETE", collection+invalid, "", 400)
+	}
 	f.request(t, "PUT", collection+"/99", string(body), 404)
 	path := fmt.Sprintf("%s/%d", collection, created.ID)
+	f.request(t, "PUT", path, `{"name":"Missing URL"}`, 400)
 	body, _ = json.Marshal(map[string]string{"name": "Renamed subscription", "url": upstream.URL})
-	updated := handlerData[gostRulesetSummary](t, f.request(t, "PUT", path, string(body), 200))
-	if updated.ID != created.ID || updated.Name != "Renamed subscription" {
+	updated := handlerData[model.GostRulesetSummary](t, f.request(t, "PUT", path, string(body), 200))
+	if updated.ID != created.ID || updated.Name != "Renamed subscription" || updated.URL != upstream.URL || updated.MatcherCount != 2 || updated.UpdatedAt == nil {
 		t.Fatalf("updated subscription summary = %+v", updated)
 	}
 	rule := model.GostRule{Name: "Selected endpoint", RulesetIDs: []uint{created.ID}}
@@ -61,11 +64,10 @@ func TestGostSubscriptionHTTPCRUDAndReferences(t *testing.T) {
 	}
 	f.request(t, "DELETE", path, "", 200)
 	f.request(t, "DELETE", path, "", 404)
-	f.request(t, "DELETE", collection+"/0", "", 400)
 	if reply := f.request(t, "DELETE", collection+"/1", "", 400); !strings.Contains(reply.Message, "默认规则集不能删除") {
 		t.Fatalf("catalog exposed legacy default deletion: %+v", reply)
 	}
-	if list := handlerData[[]gostRulesetSummary](t, f.request(t, "GET", collection, "", 200)); len(list) != 0 {
+	if list := handlerData[[]model.GostRulesetSummary](t, f.request(t, "GET", collection, "", 200)); len(list) != 0 {
 		t.Fatalf("deleted subscription remained in inventory: %+v", list)
 	}
 }

@@ -36,16 +36,16 @@ func TestGostSubscriptionsPreserveLegacyIDAndRefreshIndependently(t *testing.T) 
 	}
 	list, err := svc.List(t.Context())
 	requireServiceError(t, err, nil)
-	if len(list) != 2 || list[0].ID != first.ID || list[1].ID != second.ID {
+	if len(list) != 2 || list[0].ID != first.ID || list[1].ID != second.ID || list[0].MatcherCount != 1 || list[1].MatcherCount != 1 {
 		t.Fatalf("unexpected subscription list: %+v", list)
 	}
 	payloads.Store(map[string]string{"/first": "DOMAIN-SUFFIX,new.example", "/second": "RULE-SET,unsupported"})
 	svc.refresh(t.Context())
-	list, err = svc.List(t.Context())
-	requireServiceError(t, err, nil)
-	if !slices.Equal(list[0].Matchers, []string{".new.example"}) || !slices.Equal(list[1].Matchers, second.Matchers) ||
-		!list[1].UpdatedAt.Equal(*second.UpdatedAt) {
-		t.Fatalf("refresh did not independently retain the last valid subscriptions: %+v", list)
+	var refreshed []model.GostRuleset
+	requireServiceError(t, svc.db.Where("id IN ?", []uint{first.ID, second.ID}).Order("id").Find(&refreshed).Error, nil)
+	if len(refreshed) != 2 || !slices.Equal(refreshed[0].Matchers, []string{".new.example"}) ||
+		!slices.Equal(refreshed[1].Matchers, second.Matchers) || !refreshed[1].UpdatedAt.Equal(*second.UpdatedAt) {
+		t.Fatalf("refresh did not independently retain the last valid subscriptions: %+v", refreshed)
 	}
 	updated, err := svc.UpdateByID(t.Context(), first.ID, "Renamed", upstream.URL+"/first")
 	requireServiceError(t, err, nil)
@@ -252,25 +252,28 @@ func TestEditingDeletedSubscriptionDoesNotRecreateIt(t *testing.T) {
 	}
 }
 
-func TestGostPolicySyncReadsSharedSubscriptionOnce(t *testing.T) {
+func TestGostPolicySyncBatchesSelectedSubscriptions(t *testing.T) {
 	db := newServiceTestDB(t)
-	subscription := model.GostRuleset{ID: 2, URL: "https://shared.test", Matchers: []string{".shared.test"}}
+	shared := model.GostRuleset{ID: 2, URL: "https://shared.test", Matchers: []string{".shared.test"}}
+	other := model.GostRuleset{ID: 3, URL: "https://other.test", Matchers: []string{".other.test", ".shared.test"}}
 	entryNode, exitNode := model.GostNode{Name: "entry"}, model.GostNode{Name: "exit"}
 	saveServiceFixtures(t, db, &entryNode, &exitNode)
-	exit := model.GostRule{NodeID: &exitNode.ID, Role: model.EndpointRoleExit, RulesetIDs: []uint{subscription.ID}, ManualDomains: []string{"one.test"}}
-	otherExit := model.GostRule{NodeID: &exitNode.ID, Role: model.EndpointRoleExit, RulesetIDs: []uint{subscription.ID}, ManualDomains: []string{"two.test"}}
-	saveServiceFixtures(t, db, &subscription, &exit, &otherExit)
-	wantManual := make(map[string]string)
+	exit := model.GostRule{NodeID: &exitNode.ID, Role: model.EndpointRoleExit, RulesetIDs: []uint{shared.ID}, ManualDomains: []string{"one.test"}}
+	// A pending edit must not replace the running exit's subscriptions until restart.
+	otherExit := model.GostRule{NodeID: &exitNode.ID, Role: model.EndpointRoleExit, RulesetIDs: []uint{999},
+		AppliedEndpoint: &model.EndpointConfig{RulesetIDs: []uint{other.ID, shared.ID}, ManualDomains: []string{"two.test"}}}
+	saveServiceFixtures(t, db, &shared, &other, &exit, &otherExit)
+	want := make(map[string][]string)
 	for i := range 100 {
-		selected := &exit
+		selected, matchers := &exit, []string{".shared.test", ".one.test:443"}
 		if i%2 != 0 {
-			selected = &otherExit
+			selected, matchers = &otherExit, []string{".shared.test", ".other.test", ".two.test:443"}
 		}
 		entry := model.GostRule{Role: model.EndpointRoleEntry, NodeID: &entryNode.ID, ListenPort: 12000 + i}
 		saveServiceFixtures(t, db, &entry)
 		tunnel := model.GostTunnel{EntryNodeID: entryNode.ID, EntryRuleID: &entry.ID, ExitNodeID: exitNode.ID, ExitRuleID: &selected.ID, Status: model.TunnelStatusRunning}
 		saveServiceFixtures(t, db, &tunnel)
-		wantManual[transparentPolicyName(tunnel.ID)] = "." + selected.ManualDomains[0] + ":443"
+		want[transparentPolicyName(tunnel.ID)] = matchers
 	}
 
 	total, subscriptions := 0, 0
@@ -286,9 +289,20 @@ func TestGostPolicySyncReadsSharedSubscriptionOnce(t *testing.T) {
 		t.Fatalf("%d subscription reads for %d policies", subscriptions, len(policies))
 	}
 	t.Logf("100 tunnels: %d SELECTs, %d subscription SELECT", total, subscriptions)
-	for name, manual := range wantManual {
-		if !slices.Equal(policies[name], []string{".shared.test", manual}) {
+	for name, matchers := range want {
+		if !slices.Equal(policies[name], matchers) {
 			t.Fatalf("unexpected matchers for %s: %v", name, policies[name])
+		}
+	}
+
+	requireServiceError(t, db.Delete(&other).Error, nil)
+	policies = svc.syncPolicies(t.Context(), &model.GostRuleset{})[entryNode.ID]
+	if len(policies) != 50 {
+		t.Fatalf("one missing subscription affected independent policies: %d remain", len(policies))
+	}
+	for name, matchers := range policies {
+		if !slices.Equal(matchers, want[name]) {
+			t.Fatalf("a partial selection replaced %s: %v", name, matchers)
 		}
 	}
 }

@@ -478,12 +478,17 @@ describe('forwarding rule editor and actions', () => {
 
   it('removes saved rules individually without changing the other entries and rejects an empty table', async () => {
     const exit = { ...relayRule, name: 'Matched exit', role: 'exit', targets: [], use_original_target: true, ruleset_ids: [1, 2], manual_domains: ['first.example', 'second.example'] }
+    getGostRulesets.mockResolvedValueOnce({ data: [{ id: 1, name: '默认规则集' }] })
     getRuleList.mockResolvedValue(result([exit]))
     const wrapper = mountInventory(Rules)
     await flushPromises()
     await wrapper.get('[aria-label="编辑 Matched exit"]').trigger('click')
     let dialog = editDialog(wrapper)
     expect(routingRows(dialog)).toHaveLength(4)
+    await flushPromises()
+    const missing = routingRows(dialog)[0].getComponent(ElSelect).findAllComponents(ElOption).find(option => option.props('value') === 2)
+    expect(missing.props('label')).toBe('订阅 #2（未找到）')
+    expect(missing.props('disabled')).toBe(true)
     await routingRows(dialog)[1].get('button').trigger('click')
     await routingRows(dialog)[1].get('button').trigger('click')
     expect(routingRows(dialog)[0].getComponent(ElSelect).props('modelValue')).toBe(1)

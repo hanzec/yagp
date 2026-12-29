@@ -2,8 +2,6 @@ package handler
 
 import (
 	"errors"
-	"strconv"
-	"time"
 
 	"yagp/internal/model"
 	"yagp/internal/service"
@@ -47,91 +45,65 @@ func (h *GostRulesetHandler) Update(c *gin.Context) {
 	response.Success(c, ruleset)
 }
 
-type gostRulesetSummary struct {
-	ID           uint       `json:"id"`
-	Name         string     `json:"name"`
-	URL          string     `json:"url"`
-	MatcherCount int        `json:"matcher_count"`
-	UpdatedAt    *time.Time `json:"updated_at"`
-}
-
-type gostSubscriptionRequest struct {
-	Name string `json:"name" binding:"required,max=100"`
-	URL  string `json:"url" binding:"required,max=4096"`
-}
-
 func (h *GostRulesetHandler) List(c *gin.Context) {
 	rulesets, err := h.service.List(c.Request.Context())
 	if err != nil {
 		response.HandleError(c, err)
 		return
 	}
-	list := make([]gostRulesetSummary, 0, len(rulesets))
-	for _, ruleset := range rulesets {
-		list = append(list, summarizeGostRuleset(ruleset))
-	}
-	response.Success(c, list)
+	response.Success(c, rulesets)
 }
 
 func (h *GostRulesetHandler) Create(c *gin.Context) {
-	var req gostSubscriptionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.BadRequest(c, "请填写规则集名称和 HTTPS 订阅链接")
-		return
-	}
-	ruleset, err := h.service.Create(c.Request.Context(), req.Name, req.URL)
-	if err != nil {
-		response.BadRequest(c, err.Error())
-		return
-	}
-	response.Success(c, summarizeGostRuleset(*ruleset))
+	h.saveSubscription(c, 0)
 }
 
 func (h *GostRulesetHandler) UpdateByID(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "规则集 ID 无效")
-		return
+	if id, ok := resourceID(c, "规则集", 1); ok {
+		h.saveSubscription(c, id)
 	}
-	var req gostSubscriptionRequest
+}
+
+func (h *GostRulesetHandler) saveSubscription(c *gin.Context, id uint) {
+	var req struct {
+		Name string `json:"name" binding:"required,max=100"`
+		URL  string `json:"url" binding:"required,max=4096"`
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "请填写规则集名称和 HTTPS 订阅链接")
 		return
 	}
-	ruleset, err := h.service.UpdateByID(c.Request.Context(), uint(id), req.Name, req.URL)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.NotFound(c, "规则集不存在")
-		return
+	ctx := c.Request.Context()
+	var ruleset *model.GostRuleset
+	var err error
+	if id == 0 {
+		ruleset, err = h.service.Create(ctx, req.Name, req.URL)
+	} else {
+		ruleset, err = h.service.UpdateByID(ctx, id, req.Name, req.URL)
 	}
 	if err != nil {
-		response.BadRequest(c, err.Error())
+		subscriptionError(c, err)
 		return
 	}
-	response.Success(c, summarizeGostRuleset(*ruleset))
+	response.Success(c, ruleset.Summary())
 }
 
 func (h *GostRulesetHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
-	if err != nil || id == 0 {
-		response.BadRequest(c, "规则集 ID 无效")
+	id, ok := resourceID(c, "规则集", 1)
+	if !ok {
 		return
 	}
-	err = h.service.Delete(c.Request.Context(), uint(id))
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.NotFound(c, "规则集不存在")
-		return
-	}
-	if err != nil {
-		response.BadRequest(c, err.Error())
+	if err := h.service.Delete(c.Request.Context(), id); err != nil {
+		subscriptionError(c, err)
 		return
 	}
 	response.Success(c, nil)
 }
 
-func summarizeGostRuleset(ruleset model.GostRuleset) gostRulesetSummary {
-	name := ruleset.Name
-	if ruleset.ID == 1 && name == "" {
-		name = "默认规则集"
+func subscriptionError(c *gin.Context, err error) {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.NotFound(c, "规则集不存在")
+		return
 	}
-	return gostRulesetSummary{ID: ruleset.ID, Name: name, URL: ruleset.URL, MatcherCount: len(ruleset.Matchers), UpdatedAt: ruleset.UpdatedAt}
+	response.BadRequest(c, err.Error())
 }

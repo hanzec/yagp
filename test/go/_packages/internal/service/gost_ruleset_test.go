@@ -103,7 +103,7 @@ func TestGostRulesetFollowsSecureRedirectAndKeepsRulesOnTruncation(t *testing.T)
 	service.sync(t.Context(), map[uint]bool{})
 }
 
-func TestGostRulesetRefreshReadsOnlySources(t *testing.T) {
+func TestGostRulesetListAndRefreshSkipMatcherPayloads(t *testing.T) {
 	db := newServiceTestDB(t)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/unavailable" {
@@ -123,7 +123,7 @@ func TestGostRulesetRefreshReadsOnlySources(t *testing.T) {
 	}
 	requireServiceError(t, db.Create(&subscriptions).Error, nil)
 
-	// Count old rules materialized by the refresh inventory query.
+	// Count old rules materialized by the list and refresh queries.
 	var loaded int
 	requireServiceError(t, db.Callback().Query().After("gorm:query").Register("test:refresh_inventory", func(tx *gorm.DB) {
 		if rows, ok := tx.Statement.Dest.(*[]model.GostRuleset); ok {
@@ -134,6 +134,12 @@ func TestGostRulesetRefreshReadsOnlySources(t *testing.T) {
 	}), nil)
 	svc := NewGostRulesetService(db)
 	svc.client.Transport = upstream.Client().Transport
+	list, err := svc.List(t.Context())
+	requireServiceError(t, err, nil)
+	if len(list) != 2 || list[0].Name != "默认规则集" || list[0].MatcherCount != len(matchers) ||
+		list[1].MatcherCount != len(matchers) || loaded != 0 {
+		t.Fatalf("subscription summaries = %+v, loaded %d matchers", list, loaded)
+	}
 	svc.refresh(t.Context())
 	if loaded != 0 {
 		t.Fatalf("refresh loaded %d previous matchers before downloading replacements", loaded)
@@ -143,5 +149,15 @@ func TestGostRulesetRefreshReadsOnlySources(t *testing.T) {
 	if len(saved) != 2 || !slices.Equal(saved[0].Matchers, []string{".new.example"}) ||
 		!slices.Equal(saved[0].NodeIDs, subscriptions[0].NodeIDs) || !slices.Equal(saved[1].Matchers, matchers) {
 		t.Fatal("refresh did not preserve the selection or the unavailable subscription's last known rules")
+	}
+}
+
+func TestGostRulesetListEmptyMatchers(t *testing.T) {
+	db := newServiceTestDB(t)
+	requireServiceError(t, db.Exec(`INSERT INTO gost_rulesets (id, matchers) VALUES (2, NULL), (3, 'null'), (4, '[]')`).Error, nil)
+	list, err := NewGostRulesetService(db).List(t.Context())
+	requireServiceError(t, err, nil)
+	if len(list) != 3 || list[0].MatcherCount != 0 || list[1].MatcherCount != 0 || list[2].MatcherCount != 0 {
+		t.Fatalf("expected zero matchers for missing or empty arrays, got %+v", list)
 	}
 }

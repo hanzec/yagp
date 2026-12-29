@@ -9,14 +9,6 @@ import (
 // ClashRedirectMark exempts Gost's outbound sockets from the local redirect.
 const ClashRedirectMark = 0x59414750
 
-func BuildClashRedirectService(name string) *ServiceConfig {
-	return BuildMarkedClashRedirectService(name, ClashRedirectMark)
-}
-
-func BuildMarkedClashRedirectService(name string, mark uint32) *ServiceConfig {
-	return BuildMarkedTransparentRedirectService(name, mark, true)
-}
-
 // BuildMarkedTransparentRedirectService forwards to the original socket destination.
 // Domain-based routing also reads HTTP Host or TLS SNI to match the configured rules.
 func BuildMarkedTransparentRedirectService(name string, mark uint32, matchDomains bool) *ServiceConfig {
@@ -35,10 +27,6 @@ func BuildMarkedTransparentRedirectService(name string, mark uint32, matchDomain
 // EnsureClashChain leaves the fixed-target tunnel's route and configuration intact.
 func (c *Client) EnsureClashChain(source, name string) error {
 	return c.ensureTransparentChain(source, name, ClashRedirectMark, TransparentBypassName, false)
-}
-
-func (c *Client) EnsureMarkedClashChain(source, name string, mark uint32) error {
-	return c.EnsureMarkedTransparentChain(source, name, mark, TransparentBypassName)
 }
 
 // EnsureMarkedTransparentChain clones the Relay route with the redirect exemption mark.

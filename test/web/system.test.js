@@ -352,6 +352,19 @@ describe('System settings', () => {
 })
 
 describe('Gost routing settings', () => {
+  const existing = { id: 2, name: '开发', url: 'https://example.test/dev.txt', matcher_count: 2 }
+  const added = { id: 3, name: '文档', url: 'https://example.test/docs.yaml', matcher_count: 3 }
+  const catalogNames = wrapper => wrapper.findAll('.catalog-list strong').map(item => item.text())
+
+  async function addSubscription(wrapper) {
+    await button(wrapper, '添加规则集').trigger('click')
+    await wrapper.get('#named-ruleset-name').setValue(added.name)
+    await wrapper.get('#named-ruleset-url').setValue(added.url)
+    api.createGostRuleset.mockResolvedValueOnce({ data: added })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+  }
+
   it('loads legacy settings only on expansion and retains edits when collapsed', async () => {
     const wrapper = mountPage(System)
     await flushPromises()
@@ -375,42 +388,53 @@ describe('Gost routing settings', () => {
     expect(details.get('#gost-ruleset-url').element.value).toBe('https://example.test/draft.yaml')
   })
 
-  it('manages multiple named subscriptions separately from the default ruleset', async () => {
+  it('updates the named catalog from saved summaries without refetching or showing the default ruleset', async () => {
     const legacy = { id: 1, name: '默认规则集', url: 'https://example.test/default.txt', matcher_count: 1 }
-    const existing = { id: 2, name: '开发', url: 'https://example.test/dev.txt', matcher_count: 2 }
-    const added = { id: 3, name: '文档', url: 'https://example.test/docs.yaml', matcher_count: 3 }
     api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing] })
     const wrapper = mountPage(GostRulesetCatalog)
     await flushPromises()
     expect(wrapper.text()).not.toContain(legacy.name)
     expect(wrapper.text()).toContain(existing.name)
-    await button(wrapper, '添加规则集').trigger('click')
-    await wrapper.get('#named-ruleset-name').setValue(added.name)
-    await wrapper.get('#named-ruleset-url').setValue(added.url)
-    api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing, added] })
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
+    await addSubscription(wrapper)
     expect(api.createGostRuleset).toHaveBeenCalledWith({ name: added.name, url: added.url })
-    expect(wrapper.findAll('li')).toHaveLength(2)
+    expect(catalogNames(wrapper)).toEqual([existing.name, added.name])
+    expect(wrapper.text()).toContain('3 条规则')
 
     await wrapper.get('[aria-label="编辑 文档"]').trigger('click')
     expect(wrapper.get('#named-ruleset-url').element.value).toBe(added.url)
     await wrapper.get('#named-ruleset-name').setValue('产品文档')
-    api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing, { ...added, name: '产品文档' }] })
+    api.updateNamedGostRuleset.mockResolvedValueOnce({ data: { ...added, name: '产品文档', matcher_count: 7 } })
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(api.updateNamedGostRuleset).toHaveBeenCalledWith(added.id, { name: '产品文档', url: added.url })
+    expect(wrapper.text()).toContain('7 条规则')
 
     ElMessageBox.confirm.mockResolvedValueOnce('confirm').mockResolvedValueOnce('confirm')
     api.deleteGostRuleset.mockRejectedValueOnce({ response: { data: { message: '规则集正在使用' } } })
     await wrapper.get('[aria-label="删除 开发"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('规则集正在使用')
-    api.getGostRulesets.mockResolvedValueOnce({ data: [legacy, existing] })
+    expect(catalogNames(wrapper)).toEqual([existing.name, '产品文档'])
     await wrapper.get('[aria-label="删除 产品文档"]').trigger('click')
     await flushPromises()
+    expect(ElMessageBox.confirm).toHaveBeenLastCalledWith('删除规则集「产品文档」？', '删除规则集',
+      expect.objectContaining({ confirmButtonText: '删除规则集', confirmButtonClass: 'el-button--danger' }))
     expect(api.deleteGostRuleset).toHaveBeenLastCalledWith(added.id)
-    expect(wrapper.findAll('li')).toHaveLength(1)
+    expect(catalogNames(wrapper)).toEqual([existing.name])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(api.getGostRulesets).toHaveBeenCalledTimes(1)
+  })
+
+  it('recovers the full catalog after creating a subscription when the initial load failed', async () => {
+    api.getGostRulesets.mockRejectedValueOnce({ response: { data: { message: '目录暂不可用' } } })
+      .mockResolvedValueOnce({ data: [existing, added] })
+    const wrapper = mountPage(GostRulesetCatalog)
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('目录暂不可用')
+    await addSubscription(wrapper)
+    expect(api.getGostRulesets).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(catalogNames(wrapper)).toEqual([existing.name, added.name])
   })
 
   it('caps the Clash preview and saves the trimmed URL and selected nodes', async () => {

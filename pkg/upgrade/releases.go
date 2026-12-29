@@ -153,20 +153,6 @@ func (c *Client) Latest(ctx context.Context, component string) (string, error) {
 	return release.Tag, nil
 }
 
-func (c *Client) LatestGostArchiveURL(ctx context.Context, arch string) (string, error) {
-	tag, err := c.Latest(ctx, "gost")
-	if err != nil {
-		return "", err
-	}
-	return GostArchiveURL(tag, arch), nil
-}
-
-// GostArchiveURL formats the archive URL for a validated stable Gost tag.
-func GostArchiveURL(tag, arch string) string {
-	archive, _ := releaseNames("gost", tag, "", arch)
-	return releaseArchiveURL("gost", tag, archive)
-}
-
 func (c *Client) release(ctx context.Context, component, endpoint string) (release, error) {
 	repo := repository(component)
 	if repo == "" {

@@ -77,10 +77,10 @@ describe('panel API contracts', () => {
     ['test email', () => system.sendTestEmail(body), 'post', '/system/email/test', { data: body }],
     ['test Bark', () => system.sendTestBark(body), 'post', '/system/bark/test', { ...silent, data: body }],
     ['backup', system.backupSystem, 'post', '/system/backup', { timeout: 0 }],
-    ['ruleset', system.getGostRuleset, 'get', '/system/gost-ruleset'],
+    ['ruleset', system.getGostRuleset, 'get', '/system/gost-ruleset', silent],
     ['update ruleset', () => system.updateGostRuleset(subscription.url, [42]), 'put', '/system/gost-ruleset',
-      { ...timeout, data: { url: subscription.url, node_ids: [42] } }],
-    ['list rulesets', system.getGostRulesets, 'get', '/system/gost-rulesets'],
+      { ...timeout, ...silent, data: { url: subscription.url, node_ids: [42] } }],
+    ['list rulesets', system.getGostRulesets, 'get', '/system/gost-rulesets', silent],
     ['create ruleset', () => system.createGostRuleset(subscription), 'post', '/system/gost-rulesets',
       { ...timeout, ...silent, data: subscription }],
     ['update named ruleset', () => system.updateNamedGostRuleset(42, subscription), 'put', '/system/gost-rulesets/42',
@@ -144,6 +144,15 @@ describe('panel request errors', () => {
     await expect(node.createNode({ name: 'duplicate' })).rejects.toThrow('端口已占用')
     await expect(node.createNode({ name: 'duplicate' })).rejects.toThrow('请求失败')
     expect(ElMessage.error.mock.calls).toEqual([['端口已占用'], ['请求失败']])
+  })
+
+  it('passes ruleset errors to the inline alert without a duplicate notification', async () => {
+    const message = '选择目标节点前请填写规则集链接'
+    adapter.mockImplementationOnce(config => Promise.reject(new AxiosError('bad request', undefined, config, undefined, {
+      status: 400, data: { message }
+    })))
+    await expect(system.updateGostRuleset('', [42])).rejects.toMatchObject({ response: { data: { message } } })
+    expect(ElMessage.error).not.toHaveBeenCalled()
   })
 
   it('lets silent dialogs handle transport and business failures inline', async () => {

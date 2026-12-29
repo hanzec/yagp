@@ -109,19 +109,13 @@ func TestLatestYAGPReleasePrefersCache(t *testing.T) {
 	}
 }
 
-func TestLatestGostArchiveURLUsesReleaseTagAndArchitecture(t *testing.T) {
-	client := localReleaseClient(t, func(w http.ResponseWriter, req *http.Request) {
-		if req.Host != "api.github.com" || req.URL.Path != "/repos/go-gost/gost/releases/latest" {
-			t.Errorf("unexpected release lookup: %s%s", req.Host, req.URL.Path)
-			http.NotFound(w, req)
-			return
-		}
-		_, _ = io.WriteString(w, `{"tag_name":"v3.3.3"}`)
-	})
-	got, err := client.LatestGostArchiveURL(t.Context(), "arm64")
+func TestReleaseArchiveURLForGostARM64(t *testing.T) {
+	const tag = "v3.3.3"
+	archive, _ := releaseNames("gost", tag, "", "arm64")
+	got := releaseArchiveURL("gost", tag, archive)
 	const want = "https://github.com/go-gost/gost/releases/download/v3.3.3/gost_3.3.3_linux_arm64.tar.gz"
-	if err != nil || got != want {
-		t.Fatalf("latest Gost archive = %q, %v, want %q", got, err, want)
+	if got != want {
+		t.Fatalf("Gost ARM64 archive URL = %q, want %q", got, want)
 	}
 }
 
